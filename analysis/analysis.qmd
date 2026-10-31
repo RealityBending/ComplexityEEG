@@ -1,0 +1,196 @@
+---
+title: "ComplexityEEG"
+subtitle: "Structure of complexity indices in resting-state EEG"
+format:
+  html:
+    toc: true
+    code-fold: show
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Setup
+
+```{r}
+library(tidyverse)
+library(easystats)
+```
+
+## Data
+
+The features are computed for each channel by [`make_features.py`](make_features.py), with two references: average and linked mastoids (TP9/TP10). Both use the same clean epochs, so only the reference differs. The features are:
+
+- Band power: absolute and relative power in each frequency band
+- Spectral parameters (FOOOF): aperiodic (1/f) offset and exponent, and the frequency, power and bandwidth of the alpha peak
+
+This pilot uses 10 participants from the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
+
+```{r}
+df <- read.csv("../data/features/ds005385/features.csv")
+qc <- read.csv("../data/features/ds005385/qc.csv", na.strings = c("", "NA"))
+
+min_r2 <- 0.8 # Spectral parameters of channels with a poorer fit are treated as missing
+```
+
+### Quality control
+
+Each point is a recording. The dashed line is the proportion of rejected epochs above which a recording is excluded. Poor spectral fits are channels whose spectral parameterization has an R² below `r min_r2` (average reference). Their spectral parameters are treated as missing.
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+threshold <- jsonlite::read_json("../data/features/ds005385/params.json")$max_prop_rejected
+
+fits <- df |>
+  filter(reference == "average") |>
+  summarise(
+    prop_poor_fits = mean(QC_SpecParam_R2 < min_r2, na.rm = TRUE),
+    .by = c(participant_id, session, task, acquisition)
+  )
+
+metrics <- c(
+  n_bad_channels = "Interpolated channels",
+  n_ica_excluded = "Removed ICs",
+  prop_epochs_rejected = "Rejected epochs (proportion)",
+  prop_poor_fits = "Poor spectral fits (proportion)"
+)
+
+qc_long <- qc |>
+  left_join(fits, by = c("participant_id", "session", "task", "acquisition")) |>
+  pivot_longer(all_of(names(metrics)), names_to = "Metric", values_to = "Value") |>
+  mutate(
+    Metric = factor(Metric, levels = names(metrics), labels = metrics),
+    acquisition = fct_relevel(acquisition, "pre")
+  )
+
+qc_long |>
+  ggplot(aes(x = task, y = Value, color = acquisition, fill = acquisition)) +
+  geom_violin(alpha = 0.2, color = NA, scale = "width", position = position_dodge(width = 0.8)) +
+  geom_point(alpha = 0.7, position = position_jitterdodge(jitter.width = 0.2, jitter.height = 0, dodge.width = 0.8)) +
+  geom_hline(
+    data = data.frame(Metric = factor(metrics["prop_epochs_rejected"], levels = metrics), Value = threshold),
+    aes(yintercept = Value),
+    linetype = "dashed"
+  ) +
+  facet_wrap(~Metric, scales = "free_y", nrow = 2) +
+  labs(x = NULL, y = NULL, subtitle = paste0(nrow(qc), " recordings, ", sum(!is.na(qc$error)), " excluded")) +
+  scale_color_material_d() +
+  scale_fill_material_d() +
+  theme_modern()
+```
+
+### Channel averaging
+
+The features are averaged across channels, giving one row per participant, condition and reference. The averaging has the following rules:
+
+- Only channels present for all references are used (the mastoid channels are dropped with the mastoid reference).
+- Spectral parameters from poorly fitted channels are left out of the average.
+- The alpha peak frequency and bandwidth of channels without an alpha peak are also left out.
+- Only the recordings made before the cognitive battery (`pre`) are used, so that each participant appears once per condition.
+
+```{r}
+identifiers <- c("participant_id", "session", "task", "acquisition", "run", "reference", "channel")
+features <- setdiff(names(df), identifiers)
+features <- features[!str_detect(features, "^QC_")]
+families <- str_remove(features, "_.*")
+features <- features[order(match(families, unique(families)))] # Group features by family
+specparam <- features[str_detect(features, "^(Aperiodic|AlphaPeak)_")]
+
+channels <- df |>
+  summarise(n = n_distinct(reference), .by = channel) |>
+  filter(n == n_distinct(df$reference)) |>
+  pull(channel)
+
+data <- df |>
+  filter(acquisition == "pre", channel %in% channels) |>
+  mutate(across(all_of(specparam), \(x) if_else(QC_SpecParam_R2 < min_r2, NA, x))) |>
+  summarise(across(all_of(features), \(x) mean(x, na.rm = TRUE)), .by = c(participant_id, task, reference))
+
+data |>
+  count(task, reference)
+```
+
+## Correlation matrix
+
+Note that relative powers sum to 1 across bands. They are therefore linearly dependent, which will matter for EGA.
+
+The features are sorted by hierarchical clustering, so that correlated features are next to each other. The sorting is done separately for each matrix, so the order differs between tabs.
+
+```{r}
+plot_correlations <- function(data, condition, ref) {
+  data |>
+    filter(task == condition, reference == ref) |>
+    select(all_of(features)) |>
+    correlation() |>
+    summary(redundant = TRUE) |>
+    cor_sort() |>
+    plot(show_values = FALSE) +
+    labs(title = paste0(gsub("([a-z])([A-Z])", "\\1 \\2", condition), " (", ref, " reference)")) +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+}
+```
+
+::: {.panel-tabset}
+
+### Eyes closed (average)
+
+```{r}
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesClosed", "average")
+```
+
+### Eyes open (average)
+
+```{r}
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesOpen", "average")
+```
+
+### Eyes closed (mastoids)
+
+```{r}
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesClosed", "mastoids")
+```
+
+### Eyes open (mastoids)
+
+```{r}
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesOpen", "mastoids")
+```
+
+:::
+
+## Reference comparison
+
+How similar are the correlation matrices obtained with the two references? The similarity is the correlation between their off-diagonal elements.
+
+```{r}
+cor_matrix <- function(data, condition, ref) {
+  data |>
+    filter(task == condition, reference == ref) |>
+    select(all_of(features)) |>
+    cor()
+}
+
+map(c("EyesClosed", "EyesOpen"), \(condition) {
+  r_average <- cor_matrix(data, condition, "average")
+  r_mastoids <- cor_matrix(data, condition, "mastoids")
+  lower <- lower.tri(r_average)
+  data.frame(Condition = condition, Similarity = cor(r_average[lower], r_mastoids[lower]))
+}) |>
+  bind_rows() |>
+  knitr::kable(digits = 2)
+```

@@ -1,0 +1,16 @@
+# Raw and derived data (downloaded from OpenNeuro, not versioned)
+data/
+
+# Python
+__pycache__/
+*.pyc
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
+
+# Quarto
+.quarto/
+*_files/
+*.knit.md
