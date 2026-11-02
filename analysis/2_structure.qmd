@@ -1,0 +1,209 @@
+---
+title: "ComplexityEEG"
+subtitle: "2. Structure of the indices"
+format:
+  html:
+    toc: true
+    code-fold: show
+    embed-resources: true
+    include-after-body: workflow_interactive.html
+execute:
+  warning: false
+  message: false
+---
+
+## Workflow
+
+The features are computed by [`make_features.py`](make_features.py) and analysed in two reports: the [parameters of the complexity indices](1_parameters.html), and the structure of the indices (this one). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
+
+```{dot}
+//| file: workflow.dot
+//| label: fig-workflow
+//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Dashed boxes are planned steps. Hover over a step for details, and click an analysis step to go to its section."
+```
+
+## Setup
+
+```{r}
+library(tidyverse)
+library(easystats)
+```
+
+## Data
+
+The features are computed for each channel by [`make_features.py`](make_features.py), with three references: average, linked mastoids (TP9/TP10), and current source density (CSD). The CSD (surface Laplacian) is reference-free, and attenuates the activity spread by volume conduction. All references use the same clean epochs, so only the reference differs. The features are:
+
+- Band power: absolute and relative power in each frequency band
+- Spectral parameters (FOOOF): aperiodic (1/f) offset and exponent, and the frequency, power and bandwidth of the alpha peak
+- Signal quality: the proportion of epochs in which the channel was interpolated (by autoreject, or as a bad channel), the kurtosis and the amplitude variability of the signal, and the proportion of rejected epochs of the recording. An index or a cluster that correlates with them captures, or is sensitive to, noise rather than brain activity.
+- Embedding features: in the segments of the complexity indices, with the delay and dimension fixed for the population, how each signal relates to them: its optimal delay, the steepest slope of its false-neighbour curve and the proportion of false neighbours left at the fixed dimension, and the tolerance at which approximate entropy is maximal, with that maximum (see the [first report](1_parameters.html#tolerance))
+
+The quality control of the preprocessing and the choice of the parameters of the complexity indices are in the [first report](1_parameters.html).
+
+This pilot uses 10 participants from the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
+
+```{r}
+df <- read.csv("../data/features/ds005385/features.csv")
+
+min_r2 <- 0.8 # Spectral parameters of channels with a poorer fit are treated as missing
+references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
+```
+
+### Channel averaging
+
+The features are averaged across channels, giving one row per participant, condition and reference. The averaging has the following rules:
+
+- Only channels present for all references are used (the mastoid channels are dropped with the mastoid reference).
+- Spectral parameters from poorly fitted channels are left out of the average.
+- The alpha peak frequency and bandwidth of channels without an alpha peak are also left out.
+- Only the recordings made before the cognitive battery (`pre`) are used, so that each participant appears once per condition.
+
+```{r}
+identifiers <- c("participant_id", "session", "task", "acquisition", "run", "reference", "channel")
+features <- setdiff(names(df), identifiers)
+features <- features[!str_detect(features, "^(QC|Delay|Dimension|Tolerance|Length|LengthR02)_")] # Fit diagnostics, embedding parameters and indices by length
+families <- str_remove(features, "_.*")
+features <- features[order(match(families, unique(families)))] # Group features by family
+specparam <- features[str_detect(features, "^Freqspec_")]
+
+channels <- df |>
+  summarise(n = n_distinct(reference), .by = channel) |>
+  filter(n == n_distinct(df$reference)) |>
+  pull(channel)
+
+data <- df |>
+  filter(acquisition == "pre", channel %in% channels) |>
+  mutate(across(all_of(specparam), \(x) if_else(QC_SpecParam_R2 < min_r2, NA, x))) |>
+  summarise(across(all_of(features), \(x) mean(x, na.rm = TRUE)), .by = c(participant_id, task, reference))
+
+data |>
+  count(task, reference)
+```
+
+## Correlation matrix
+
+Note that relative powers sum to 1 across bands. They are therefore linearly dependent, which will matter for EGA. With the CSD, absolute power is in (µV/m²)² rather than µV², which does not affect the correlations.
+
+The features are sorted by hierarchical clustering, so that correlated features are next to each other. The order is that of the first matrix (eyes closed, average reference), and is used for all tabs so that they can be compared at a glance.
+
+```{r}
+feature_order <- data |>
+  filter(task == "EyesClosed", reference == "average") |>
+  select(all_of(features)) |>
+  correlation() |>
+  summary(redundant = TRUE) |>
+  cor_sort() |>
+  pull(Parameter)
+
+plot_correlations <- function(data, condition, ref) {
+  data |>
+    filter(task == condition, reference == ref) |>
+    select(all_of(feature_order)) |>
+    correlation() |>
+    summary(redundant = TRUE) |>
+    plot(show_values = FALSE) +
+    labs(title = paste0(gsub("([a-z])([A-Z])", "\\1 \\2", condition), " (", references[ref], ")")) +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+}
+```
+
+::: {.panel-tabset}
+
+### Eyes closed (average)
+
+```{r}
+#| label: fig-correlation-closed-average
+#| fig-cap: "Correlations between the features: eyes closed, average reference"
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesClosed", "average")
+```
+
+### Eyes open (average)
+
+```{r}
+#| label: fig-correlation-open-average
+#| fig-cap: "Correlations between the features: eyes open, average reference"
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesOpen", "average")
+```
+
+### Eyes closed (mastoids)
+
+```{r}
+#| label: fig-correlation-closed-mastoids
+#| fig-cap: "Correlations between the features: eyes closed, linked mastoids"
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesClosed", "mastoids")
+```
+
+### Eyes open (mastoids)
+
+```{r}
+#| label: fig-correlation-open-mastoids
+#| fig-cap: "Correlations between the features: eyes open, linked mastoids"
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesOpen", "mastoids")
+```
+
+### Eyes closed (CSD)
+
+```{r}
+#| label: fig-correlation-closed-csd
+#| fig-cap: "Correlations between the features: eyes closed, CSD"
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesClosed", "csd")
+```
+
+### Eyes open (CSD)
+
+```{r}
+#| label: fig-correlation-open-csd
+#| fig-cap: "Correlations between the features: eyes open, CSD"
+#| fig-width: 9
+#| fig-height: 8
+
+plot_correlations(data, "EyesOpen", "csd")
+```
+
+:::
+
+## Reference comparison
+
+How similar are the correlation matrices obtained with each pair of references? The similarity is the correlation between their off-diagonal elements.
+
+```{r}
+#| label: tbl-references
+#| tbl-cap: "Similarity between the correlation matrices of each pair of references"
+cor_matrix <- function(data, condition, ref) {
+  data |>
+    filter(task == condition, reference == ref) |>
+    select(all_of(features)) |>
+    cor()
+}
+
+map(c("EyesClosed", "EyesOpen"), \(condition) {
+  r <- map(set_names(names(references)), \(ref) cor_matrix(data, condition, ref))
+  lower <- lower.tri(r$average)
+  combn(names(references), 2, simplify = FALSE, FUN = \(pair) {
+    data.frame(
+      References = paste(references[pair], collapse = " vs. "),
+      Condition = condition,
+      Similarity = cor(r[[pair[1]]][lower], r[[pair[2]]][lower])
+    )
+  }) |>
+    bind_rows()
+}) |>
+  bind_rows() |>
+  pivot_wider(names_from = Condition, values_from = Similarity) |>
+  knitr::kable(digits = 2)
+```

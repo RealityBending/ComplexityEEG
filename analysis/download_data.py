@@ -8,6 +8,7 @@ Example (from the repository root):
 """
 
 import argparse
+import os
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -42,7 +43,7 @@ def download(key, size, out_dir):
     if dest.exists() and dest.stat().st_size == size:
         return False
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
+    tmp = dest.with_suffix(f"{dest.suffix}.{os.getpid()}.part")  # One per process: HPC shards download the same metadata
     urllib.request.urlretrieve(f"{BUCKET}/{urllib.parse.quote(key)}", tmp)
     tmp.replace(dest)
     return True

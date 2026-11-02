@@ -1,0 +1,4 @@
+# Scripts run on the Linux HPC must keep LF line endings (a CRLF .slurm fails with "bad interpreter")
+*.slurm            text eol=lf
+*.sh               text eol=lf
+analysis/server/hpc text eol=lf

@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# hpc -- run the feature extraction (make_features.py) on Artemis, the Sussex HPC.
+# Cluster-level instructions live in the lab HPC hub (RealityBending/Lab, hpc/).
+#
+#   ./hpc check                VPN + SSH reachability, disk usage
+#   ./hpc setup                create the project dirs on the cluster
+#   ./hpc push                 copy the scripts to the cluster (CRLF -> LF)
+#   ./hpc install              build the Python environment on a compute node
+#   ./hpc run [args...]        an array job (CEEG_SHARDS tasks) + a job combining
+#                              its results; args go to make_features.py
+#                              (default: --dataset ds005385)
+#   ./hpc smoke [args...]      a test run (1 participant, short partition) in its
+#                              own output dir, data/features/smoke_<date>
+#   ./hpc queue                squeue for this user
+#   ./hpc progress             last REPORT / progress line of each log
+#   ./hpc log [key]            tail the newest logs (or those matching key)
+#   ./hpc ls                   the output dirs on the cluster
+#   ./hpc pull [name] [local]  copy data/features/<name>/ back (Dropbox-safe), into
+#                              data/features/<local>/ (default: the same name)
+#   ./hpc cancel <jobid|all>   scancel
+#   ./hpc sh '<cmd>'           run a command on the login node
+#
+# Everything is overridable by environment variable (block below). A second
+# account sets its own in analysis/server/hpc.local (gitignored), e.g.
+#     CEEG_HPC_USER=ab123
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${HERE}/../.." && pwd)"
+
+# Per-machine settings; the environment still wins over the file
+if [ -f "${HERE}/hpc.local" ]; then
+  # shellcheck disable=SC1091
+  . "${HERE}/hpc.local"
+fi
+
+HPC_ALIAS="${CEEG_HPC_ALIAS:-artemis}"           # Host entry in ~/.ssh/config
+HPC_USER="${CEEG_HPC_USER:-dmm56}"               # cluster account
+HPC_GROUP="${CEEG_HPC_GROUP:-psych}"             # school directory on Lustre
+PROJECT="${CEEG_PROJECT:-ComplexityEEG}"
+
+USERS_DIR="${CEEG_USERS_DIR:-/mnt/lustre/users/${HPC_GROUP}/${HPC_USER}/${PROJECT}}"
+SCRATCH_DIR="${CEEG_SCRATCH_DIR:-/mnt/lustre/scratch/${HPC_GROUP}/${HPC_USER}/${PROJECT}}"
+MAIL_USER="${CEEG_MAIL_USER:-${HPC_USER}@sussex.ac.uk}"
+
+# Python from the EasyBuild modules, packages in a project venv (requirements.txt)
+PY_MODULE="${CEEG_PY_MODULE:-Python/3.13.5-GCCcore-14.3.0}"
+EB_MODULES="${CEEG_EB_MODULES:-/mnt/shared/easybuild/modules/all}"
+VENV="${CEEG_VENV:-${USERS_DIR}/venv}"
+
+# Shape of `run`: SHARDS tasks x CPUS recordings in parallel. A recording takes ~8 min
+# of CPU (mostly the embedding dimension) and < 1 GB (smoke test, 2026-11-01), so 10 x 4
+# does the 40 pilot recordings in one wave; the full dataset fits general's 400 CPUs as
+# e.g. 50 x 8.
+SHARDS="${CEEG_SHARDS:-10}"
+CPUS="${CEEG_CPUS:-4}"
+MEM_PER_CPU="${CEEG_MEM_PER_CPU:-2G}"
+PARTITION="${CEEG_PARTITION:-general}"
+
+# Prefer Windows OpenSSH when present (Git Bash's ssh also works)
+if [ -x /c/Windows/System32/OpenSSH/ssh.exe ]; then
+  SSH=/c/Windows/System32/OpenSSH/ssh.exe
+else
+  SSH=ssh
+fi
+
+die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+info() { printf '\033[36m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
+
+remote() { "$SSH" "$HPC_ALIAS" "$@"; }
+
+require_link() {
+  remote true 2>/dev/null || die "cannot reach ${HPC_ALIAS}.
+  Is the GlobalProtect VPN connected (portal bond.sussex.ac.uk)?
+  Run './hpc check' for detail."
+}
+
+# --- commands --------------------------------------------------------------
+
+cmd_check() {
+  info "testing SSH to '${HPC_ALIAS}'"
+  if remote 'echo "  connected as $(whoami) on $(hostname)"; df -h '"${USERS_DIR%/$PROJECT}"' '"${SCRATCH_DIR%/$PROJECT}"' 2>/dev/null | sed "s/^/    /"' 2>/dev/null; then
+    printf '\033[32mOK\033[0m -- SSH to Artemis works.\n'
+  else
+    die "SSH failed. Check: (1) VPN connected, (2) public key in ~/.ssh/authorized_keys on Artemis."
+  fi
+}
+
+cmd_setup() {
+  require_link
+  info "creating project directories"
+  remote "mkdir -p '${USERS_DIR}/analysis/server' '${USERS_DIR}/data' '${SCRATCH_DIR}' && ls -la '${USERS_DIR}'"
+}
+
+cmd_push() {
+  require_link
+  info "pushing scripts to ${USERS_DIR}"
+  # One SSH connection (sshd rate-limits bursts): stream everything through one tar
+  # pipe, with the repository layout (make_features.py finds data/ from its location)
+  local tmp f rel names=()
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+  for f in "$REPO"/analysis/*.py "$HERE"/*.slurm "$HERE"/requirements.txt; do
+    [ -e "$f" ] || continue
+    rel="${f#"$REPO"/}"
+    mkdir -p "$tmp/$(dirname "$rel")"
+    sed 's/\r$//' "$f" > "$tmp/$rel"   # strip CR: CRLF breaks bash
+    names+=("$rel")
+    printf '    %s\n' "$rel"
+  done
+  # Mirror rather than merge: a script renamed locally must not stay submittable there.
+  # Only scripts are touched, never data/ or the venv.
+  tar -C "$tmp" -cf - "${names[@]}" | remote "
+    mkdir -p '${USERS_DIR}' && tar -C '${USERS_DIR}' -xf - || exit 1
+    cd '${USERS_DIR}' || exit 1
+    chmod +x analysis/server/*.slurm 2>/dev/null
+    for f in analysis/*.py analysis/server/*.slurm; do
+      [ -e \"\$f\" ] || continue
+      case ' ${names[*]} ' in
+        *\" \$f \"*) ;;
+        *) echo \"    removing stale \$f\"; rm -f \"\$f\" ;;
+      esac
+    done"
+}
+
+cmd_install() {
+  require_link
+  # On a compute node, never the login node. pip skips what is already installed.
+  info "building the Python environment (${PY_MODULE}) in ${VENV} on a compute node"
+  remote "cd '${USERS_DIR}' && srun \
+    --partition=short --time=01:00:00 --cpus-per-task=4 --mem=8G \
+    --job-name=ceeg_install \
+    bash -c '
+      . /etc/profile.d/lmod.sh
+      module use \"${EB_MODULES}\"
+      module load \"${PY_MODULE}\"
+      [ -d \"${VENV}\" ] || python -m venv \"${VENV}\"
+      . \"${VENV}/bin/activate\"
+      python -m pip install --quiet --upgrade pip
+      python -m pip install --quiet -r analysis/server/requirements.txt || exit 1
+      python --version
+      python -m pip list 2>/dev/null | grep -i -E \"^(mne|autoreject|fooof|neurokit2|numpy|scipy|pandas|scikit-learn|joblib) \"
+    '"
+}
+
+# An array job (one shard per task) and, after it, a job combining the shards. Both are
+# sent through one SSH connection; arguments go to make_features.py.
+submit() {
+  local tag="$1" shards="$2" cpus="$3" partition="$4" out="$5"; shift 5
+  local args="${*:---dataset ds005385}"
+  case "$args" in *,*) die "make_features.py arguments cannot contain commas (sbatch --export)" ;; esac
+  case "$args" in *--overwrite*) die "--overwrite would delete the other shards' results: use a new output dir (CEEG_OUT)" ;; esac
+  require_link
+  local exports="ALL,CEEG_USERS_DIR=${USERS_DIR},CEEG_PY_MODULE=${PY_MODULE},CEEG_EB_MODULES=${EB_MODULES},CEEG_VENV=${VENV},CEEG_OUT=${out},CEEG_ARGS=${args}"
+  local common="--chdir='${USERS_DIR}' --partition='${partition}' --cpus-per-task=${cpus} --mem-per-cpu='${MEM_PER_CPU}' --mail-user='${MAIL_USER}' --export='${exports}'"
+  info "submitting ${tag}: ${shards} shards x ${cpus} CPUs on ${partition}, then combine (make_features.py ${args}${out:+ --out ${out}})"
+  remote "mkdir -p '${SCRATCH_DIR}' && cd '${USERS_DIR}' || exit 1
+    array=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}' --array=0-$((shards - 1)) \
+      --output='${SCRATCH_DIR}/${tag}_%A_%a.out' --error='${SCRATCH_DIR}/${tag}_%A_%a.err' \
+      analysis/server/features.slurm) || { echo 'SUBMIT FAILED (array)'; exit 1; }
+    echo \"  array:   \$array\"
+    combine=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}_combine' --dependency=afterany:\$array \
+      --output='${SCRATCH_DIR}/${tag}_combine_%j.out' --error='${SCRATCH_DIR}/${tag}_combine_%j.err' \
+      analysis/server/features.slurm) || { echo 'SUBMIT FAILED (combine)'; exit 1; }
+    echo \"  combine: \$combine (after the array)\""
+}
+
+cmd_run() {
+  submit features "$SHARDS" "$CPUS" "$PARTITION" "${CEEG_OUT:-}" "$@"
+}
+
+cmd_smoke() {
+  local out="${USERS_DIR}/data/features/smoke_$(date +%Y%m%d)"
+  [ $# -gt 0 ] || set -- --dataset ds005385 --n-subjects 1 --session ses-1
+  submit smoke 2 2 short "$out" "$@"
+}
+
+cmd_queue() {
+  require_link
+  remote "squeue -u '${HPC_USER}' -o '%.12i %.10P %.24j %.8T %.10M %.12L %R'"
+}
+
+# The cheap status check: per log, the last REPORT / start line, joblib's progress
+# ('Done n tasks'), and the number of errors. Python 3.13's multiprocessing prints a
+# harmless 'ChildProcessError: [Errno 10]' at exit (joblib's resource tracker): not counted.
+cmd_progress() {
+  require_link
+  remote "cd '${SCRATCH_DIR}' 2>/dev/null || { echo 'no logs yet'; exit 0; }
+    for f in \$(ls -t *.out 2>/dev/null | head -n ${CEEG_PROGRESS_N:-30}); do
+      e=\"\${f%.out}.err\"
+      status=\$(grep -h -E 'REPORT|recordings \\(' \"\$f\" | tail -n 1)
+      done=\$(grep -h -o -E 'Done +[0-9]+( out of +[0-9]+)? (tasks)?.*elapsed: *[0-9.]+[a-z]+' \"\$e\" 2>/dev/null | tail -n 1)
+      errors=\$(grep -h -E '^[A-Za-z_.]+(Error|Exception)\\b' \"\$e\" 2>/dev/null | grep -v -c 'ChildProcessError: \\[Errno 10\\]')
+      printf '%-34s %s%s%s\n' \"\$f\" \"\$status\" \"\${done:+ | \$done}\" \"\$( [ \"\$errors\" -gt 0 ] && echo \" | \$errors ERROR(S): ./hpc log \${f%.out}\")\"
+    done"
+}
+
+cmd_log() {
+  require_link
+  local key="${1:-}"
+  remote "cd '${SCRATCH_DIR}' 2>/dev/null || { echo 'no logs yet'; exit 0; }
+    for f in \$(ls -t *${key}*.out *${key}*.err 2>/dev/null | head -n 4); do
+      echo \"===== \$f (\$(stat -c %y \"\$f\" | cut -d. -f1)) =====\"; tail -n 30 \"\$f\"; echo
+    done"
+}
+
+cmd_ls() {
+  require_link
+  remote "cd '${USERS_DIR}/data/features' 2>/dev/null || { echo 'no outputs yet'; exit 0; }
+    for d in */; do
+      echo \"== \${d%/} (\$(ls \"\${d}recordings\" 2>/dev/null | grep -c _qc.json) recordings cached)\"
+      ls -lh --time-style=+%F_%H:%M \"\$d\" | awk 'NR > 1 && \$NF != \"recordings\" {print \"   \", \$5, \$6, \$7}'
+    done"
+}
+
+# Pull into a staging dir OUTSIDE the repo, check each file's size against the cluster,
+# and only then move it into data/features/<name>/: data/ is inside Dropbox, which holds
+# files open while uploading them and can truncate a transfer written straight into it
+# (lab HPC hub, jobs.md#collecting-results).
+cmd_pull() {
+  require_link
+  local name="${1:-ds005385}" local_name="${2:-${1:-ds005385}}"  # e.g., a rerun into a new dir
+  local src="${USERS_DIR}/data/features/${name}" dest="${REPO}/data/features/${local_name}"
+  local stage="${TMPDIR:-/tmp}/ceeg_pull_$$"
+  local files="features.csv features_epochs.csv.gz qc.csv params.json"
+  mkdir -p "$stage" "$dest"
+
+  local sizes
+  sizes="$(remote "cd '${src}' 2>/dev/null || exit 1; for f in ${files}; do [ -f \"\$f\" ] && echo \"\$(stat -c %s \"\$f\") \$f\"; done")" \
+    || die "no outputs in ${src}"
+  info "pulling ${name}:"
+  printf '%s\n' "$sizes" | awk '{printf "    %s (%.1f MB)\n", $2, $1 / 1e6}'
+  remote "cd '${src}' && tar -cf - $(printf '%s\n' "$sizes" | awk '{print $2}' | tr '\n' ' ')" | tar -C "$stage" -xf -
+
+  local failed=0 want file got
+  while read -r want file; do
+    got="$(stat -c %s "${stage}/${file}" 2>/dev/null || echo 0)"
+    if [ "$want" != "$got" ]; then
+      warn "${file}: staged ${got} bytes, cluster has ${want} -- keeping the local copy"
+      failed=$((failed + 1))
+      continue
+    fi
+    local ok=0 attempt
+    for attempt in 1 2 3 4 5 6; do   # Dropbox may hold the destination briefly
+      if mv -f "${stage}/${file}" "${dest}/${file}" 2>/dev/null; then ok=1; break; fi
+      sleep 10
+    done
+    [ "$ok" = 1 ] || { warn "${file}: could not replace ${dest}/${file} (locked); left in ${stage}"; failed=$((failed + 1)); }
+  done <<< "$sizes"
+
+  if [ "$failed" -eq 0 ]; then
+    rm -rf "$stage"
+    info "pulled into data/features/${local_name}/"
+  else
+    die "${failed} file(s) not replaced; staged copies are in ${stage}"
+  fi
+}
+
+cmd_cancel() {
+  require_link
+  local target="${1:?usage: ./hpc cancel <jobid|all>}"
+  if [ "$target" = all ]; then
+    remote "scancel -u '${HPC_USER}' --name=ceeg_features,ceeg_features_combine,ceeg_smoke,ceeg_smoke_combine && echo 'cancelled the ceeg jobs of ${HPC_USER}'"
+  else
+    remote "scancel '${target}' && echo 'cancelled ${target}'"
+  fi
+}
+
+cmd_sh() {
+  require_link
+  remote "${1:?usage: ./hpc sh '<command>'}"
+}
+
+# --- dispatch --------------------------------------------------------------
+
+case "${1:-}" in
+  check)    shift; cmd_check "$@" ;;
+  setup)    shift; cmd_setup "$@" ;;
+  push)     shift; cmd_push "$@" ;;
+  install)  shift; cmd_install "$@" ;;
+  run)      shift; cmd_run "$@" ;;
+  smoke)    shift; cmd_smoke "$@" ;;
+  queue)    shift; cmd_queue "$@" ;;
+  progress) shift; cmd_progress "$@" ;;
+  log)      shift; cmd_log "$@" ;;
+  ls)       shift; cmd_ls "$@" ;;
+  pull)     shift; cmd_pull "$@" ;;
+  cancel)   shift; cmd_cancel "$@" ;;
+  sh)       shift; cmd_sh "$@" ;;
+  *) sed -n '3,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+esac

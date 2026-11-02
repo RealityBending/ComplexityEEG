@@ -1,0 +1,120 @@
+// Workflow of the study: preprocessing and feature extraction (make_features.py), then analysis
+// (1_parameters.qmd, 2_structure.qmd). Frames are loops. Tooltips give the rationale of each step
+// and links point to the sections of the reports. Keep the values in sync with PARAMS in make_features.py.
+// The font is "Helvetica" (not a list) so that Graphviz uses its metrics to size the boxes.
+digraph workflow {
+  graph [fontname="Helvetica", fontsize=10, fontcolor="#444444", labeljust=l, newrank=true,
+         nodesep=0.2, ranksep=0.22, pad=0.1, penwidth=0.8, tooltip=" "];
+  node [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", fillcolor=white,
+        color="#0072B2", penwidth=1.3, margin="0.15,0.06"];
+  edge [fontname="Helvetica", color="#666666", arrowsize=0.6, penwidth=0.9];
+
+  // Input
+  data [shape=cylinder, color="#777777", fillcolor="#F2F2F2",
+        label=<<b>Resting-state EEG</b><br/><font point-size="9" color="#555555">Dortmund Vital Study (OpenNeuro ds005385)<br/>64 channels, 1000 Hz · eyes closed, eyes open (3 min)</font>>,
+        tooltip="BIDS dataset streamed from OpenNeuro: each recording is downloaded to a temporary folder, processed and deleted, so the dataset is never stored locally. Each participant has 4 recordings: eyes closed and eyes open, before and after a 2-h cognitive battery."];
+
+  // The raw length is that of the 40 pilot recordings: update it for the full dataset
+  subgraph cluster_recording {
+    label=<<i>For each recording</i>&#160;&#160;<font color="#777777">(participant × condition × before/after the battery)<br align="left"/>Raw length: 183–294 s (median 186 s)</font><br align="left"/>>;
+    style="rounded,filled"; color="#BBBBBB"; fillcolor="#00000006"; tooltip=" ";
+
+    load [label=<<b>Load and crop</b><br/><font point-size="9" color="#555555">EEG channels; add back the online reference (FCz)<br/>180 s (first and last 2 s dropped)</font>>,
+          tooltip="The online reference is added back as a flat channel, so that its activity is recovered by re-referencing. All recordings are cropped to the same length, since many complexity indices depend on signal length."];
+    filter [label=<<b>Band-pass filter and resample</b><br/><font point-size="9" color="#555555">1–45 Hz (FIR, 5-Hz upper transition band) · 250 Hz</font>>,
+            tooltip="The 1-Hz high-pass removes slow drifts (the amplifier is DC-coupled), which 2-s epochs cannot resolve, and improves ICA. The 45-Hz low-pass limits muscle activity, which dominates the scalp EEG above ~30 Hz. Its narrow transition band removes the 50-Hz line noise (−53 dB; MNE's default band only attenuates it by ~5 dB)."];
+    bads [label=<<b>Bad channels and average reference</b><br/><font point-size="9" color="#555555">Robust amplitude z &gt; 5 (temporary median reference): interpolated</font>>,
+          tooltip="Similar to the PREP 'deviation' criterion. The amplitude is an IQR-based SD, less affected by blinks, computed after a temporary median reference so that channels near the online reference are not flagged."];
+    ica [label=<<b>Ocular artefacts (ICA)</b><br/><font point-size="9" color="#555555">20 components; removed if |r| &gt; 0.5 with Fp1, Fp2 or F8 − F7</font>>,
+         tooltip="There are no EOG channels. Frontopolar channels (Fp1, Fp2) capture blinks, and a bipolar F8 − F7 channel captures horizontal eye movements."];
+    epochs [label=<<b>Epochs and autoreject</b><br/><font point-size="9" color="#555555">2 s; bad channels interpolated, or the epoch<br/>rejected if too many (thresholds per channel)</font>>,
+            tooltip="Autoreject (Jas et al., 2017) learns a peak-to-peak threshold for each channel by cross-validation, so that it adapts to the amplitude of each recording and channel. The proportion of interpolated channels is saved in qc.csv, since interpolated signals are smoother than the original ones, and which channel was interpolated in which epoch is kept for the signal-quality features. The epochs are kept in the order of the recording, so that segments of consecutive clean epochs can be formed."];
+    excluded [color="#999999", fontcolor="#666666",
+              label=<<b>Full recording excluded</b><br/><font point-size="9" color="#777777">if &gt; 50% of epochs rejected</font>>,
+              tooltip="Excluded recordings are flagged in qc.csv."];
+
+    subgraph cluster_reference {
+      label=<<i>For each reference</i>>;
+      style="rounded,filled"; color="#BBBBBB"; fillcolor="#00000006"; tooltip=" ";
+
+      reref [ordering=out,
+             label=<<b>Re-reference</b><br/><font point-size="9" color="#555555">Average vs. Mastoids vs. CSD</font>>,
+             tooltip="All references use the same clean epochs, so that only the reference differs. The mastoid reference is the average of TP9 and TP10 (linked mastoids), which are then dropped. The current source density (CSD, surface Laplacian) is reference-free and attenuates the activity spread by volume conduction."];
+
+      subgraph cluster_channel {
+        label=<<i>For each channel</i>>;
+        style="rounded,filled"; color="#BBBBBB"; fillcolor="#00000006"; tooltip=" ";
+
+        psd [color="#009E73",
+             label=<<b>Power spectrum</b><br/><font point-size="9" color="#555555">Welch (2-s windows),<br/>averaged across epochs</font>>,
+             tooltip="One 2-s window per epoch (0.5-Hz resolution)."];
+        bandpower [color="#009E73",
+                   label=<<b>Band power</b><br/><font point-size="9" color="#555555">Absolute (log10)<br/>and relative<br/>δ, θ, α, β, γ</font>>,
+                   tooltip="Features Freqband_*. Delta 1–4, theta 4–8, alpha 8–13, beta 13–30 and gamma 30–45 Hz. Relative powers sum to 1 across bands."];
+        fooof [color="#009E73",
+               label=<<b>Spectral parameters</b><br/><font point-size="9" color="#555555">FOOOF (2–40 Hz): aperiodic<br/>offset and exponent; alpha peak<br/>frequency, power, bandwidth</font>>,
+               tooltip="Features Freqspec_*. The spectrum is modelled as an aperiodic (1/f) component plus Gaussian peaks. The alpha peak is the largest peak in 7–14 Hz. When there is no alpha peak, its power is 0 and its frequency and bandwidth are missing. The fit quality (R², error) is saved for quality control."];
+        quality [color="#009E73",
+                 label=<<b>Signal quality</b><br/><font point-size="9" color="#555555">Interpolated epochs, kurtosis,<br/>amplitude variability;<br/>rejected epochs</font>>,
+                 tooltip="Features Quality_*, to test whether complexity indices or their clusters track noise rather than brain activity: the proportion of kept epochs in which the channel was interpolated (by autoreject, or as a bad channel), the kurtosis of the signal (transients; median across epochs), the SD across epochs of its log amplitude (bursts and drifts), and the proportion of rejected epochs of the recording."];
+        embfeatures [color="#009E73",
+                     label=<<b>Embedding features</b><br/><font point-size="9" color="#555555">In 8-s segments (28 ms, m = 5):<br/>delay, false-neighbour slope<br/>and floor; tolerance at max<br/>ApEn (3 segments), max ApEn</font>>,
+                     tooltip="Features Embedding_*. The delay, dimension and tolerance are fixed for the population, but how each signal relates to them may itself be a feature. In each 8-s segment of consecutive clean epochs (standardized), with the fixed delay (28 ms) and dimension (m = 5): the optimal delay (first minimum of the mutual information), the steepest slope of the false-neighbour curve (log10 proportion per dimension) and the proportion left at m = 5, and, in 3 evenly spaced segments only (slow), the tolerance at which approximate entropy is maximal (0.02–1.2 SD) and that maximum. Medians across segments. The curves the delay and the tolerance are chosen from (mutual information for delays of 4–200 ms, averaged across segments; approximate entropy against the tolerance) are also saved."];
+        complexity [style="rounded,filled,dashed", color="#999999", fontcolor="#777777",
+                    label=<<b>Complexity indices</b><br/><font point-size="9" color="#999999">Entropy, fractal dimensions,<br/>information measures, in 8-s<br/>segments (28 ms, m = 5; planned)</font>>,
+                    tooltip="Planned. They will be computed in non-overlapping 8-s segments of consecutive clean epochs, with a delay (28 ms) and dimension (m = 5) fixed for the population, chosen from the analysis of the complexity parameters."];
+
+        windows [color="#D55E00",
+                 label=<<b>Parameters by length</b><br/><font point-size="9" color="#555555">Delay, FNN dimension and<br/>tolerance (m = 4, 5) in windows<br/>of 2–10 s (≤ 3 per length;<br/>10–20 channels only)</font>>,
+                 tooltip="How the parameter estimates depend on the length of the signal, at the same lengths as the indices (2, 4, 6, 8 and 10 s), since the parameters of an index must match the length it is computed on. The windows are some of the segments of the indices (consecutive clean epochs, standardized). Up to 3 evenly spaced windows of each length are used, and the median across them is saved. The delay is the first minimum of the mutual information (Fraser and Swinney, 1986); the dimension uses the false nearest neighbours (Kennel et al., 1992; curves for m = 1–10, with the fixed delay of 28 ms), and the tolerance (maximum of approximate entropy, 0.02–1.2 SD) the fixed delay and m = 4 and 5. The 8-s windows are where the dimension is chosen. Only the 19 channels of the 10–20 system, since this is slow."];
+        segments [color="#D55E00",
+                  label=<<b>Indices by length</b><br/><font point-size="9" color="#555555">12 complexity indices in<br/>segments of 2–10 s (m = 4, 5;<br/>10–20 channels only)</font>>,
+                  tooltip="To choose the length of the segments the complexity indices will be computed on. Non-overlapping segments of 2, 4, 6, 8 and 10 s of consecutive clean epochs cover the recording, so that only their length differs. Each segment is standardized. Entropy (sample, approximate, permutation, SVD), Fisher information and correlation dimension use the fixed delay (28 ms) and m = 4 and 5; Higuchi, Katz and Petrosian fractal dimensions, DFA, Lempel-Ziv and Hjorth complexity do not. The values of each segment are saved, and their median across segments. Only the 19 channels of the 10–20 system, since this is slow."];
+      }
+    }
+  }
+
+  // Outputs
+  outputs [shape=note, color="#777777", fillcolor="#F2F2F2",
+           label=<<b>Outputs</b><br/><font point-size="9" color="#555555">features.csv (recording × reference × channel)<br/>features_epochs.csv.gz · qc.csv · params.json</font>>,
+           tooltip="One row per recording, reference and channel (features.csv) or per epoch (features_epochs.csv.gz), preprocessing information per recording (qc.csv), and the parameters (params.json)."];
+
+  subgraph cluster_analysis {
+    label=<<i>Analysis</i>>;
+    style="rounded,filled"; color="#BBBBBB"; fillcolor="#00000006"; tooltip=" ";
+    node [color="#555555"];
+
+    qc [label=<<b>Quality control</b><br/><font point-size="9" color="#555555">Interpolated channels, removed ICs, rejected epochs<br/>poor spectral fits (R² &lt; 0.8, treated as missing)</font>>,
+        href="1_parameters.html#quality-control", tooltip="Click to go to the section."];
+    averaging [label=<<b>Channel averaging</b><br/><font point-size="9" color="#555555">Before the battery; channels<br/>shared by all references</font>>,
+               href="2_structure.html#channel-averaging", tooltip="One row per participant, condition and reference. Only the recordings before the battery are used, so that each participant appears once per condition. Click to go to the section."];
+    correlation [label=<<b>Correlation matrices</b><br/><font point-size="9" color="#555555">Per condition and reference;<br/>similarity between references</font>>,
+                 href="2_structure.html#correlation-matrix", tooltip="Click to go to the section."];
+    ega [style="rounded,filled,dashed", color="#999999", fontcolor="#777777",
+         label=<<b>Exploratory Graph Analysis</b><br/><font point-size="9" color="#999999">Dimensions, clusters,<br/>robustness (planned)</font>>,
+         tooltip="Planned. How many dimensions underlie the indices, which indices cluster together, and how robust this structure is across datasets, conditions, scalp locations and references."];
+    embedding [label=<<b>Complexity parameters</b><br/><font point-size="9" color="#555555">Curves the delay, dimension and<br/>tolerance are chosen from (mutual<br/>information, false neighbours,<br/>approximate entropy), within and<br/>between participants; signal length<br/>(parameters; indices: level,<br/>convergence, reliability)</font>>,
+               href="1_parameters.html#complexity-parameters", tooltip="Can the delay and dimension be fixed for the population, or should they be set per participant or channel? How do they depend on the length of the signal? Which segment length gives stable and reliable complexity indices? Which tolerance, for the chosen segment length and dimension? Both recordings (before and after the battery) are used. Click to go to the section."];
+  }
+
+  data -> load -> filter -> bads -> ica -> epochs -> reref;
+  epochs -> excluded [style=dashed, color="#999999"];
+  reref -> psd;
+  reref -> quality;
+  reref -> complexity;
+  psd -> {bandpower fooof};
+  reref -> windows;
+  reref -> segments;
+  reref -> embfeatures;
+  {bandpower fooof quality windows segments embfeatures} -> outputs;
+  complexity -> outputs [style=dashed, color="#999999"];
+  outputs -> qc -> {averaging embedding};
+  averaging -> correlation;
+  correlation -> ega [style=dashed, color="#999999"];
+
+  // Excluded recordings branch off to the side; the branches of each channel are aligned
+  {rank=same; epochs; excluded}
+  {rank=same; psd; quality; complexity; segments}
+  {rank=same; bandpower; fooof}
+  {rank=same; windows; embfeatures}
+}

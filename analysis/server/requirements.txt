@@ -1,0 +1,12 @@
+# Python environment of the Artemis jobs (built by `./hpc install`), with the versions of the
+# development machine on 2026-11-01. NeuroKit2 comes from GitHub (dev branch, pinned commit
+# with the FNN fix), since its PyPI release requires pandas < 3.
+mne==1.12.1
+autoreject==0.5.1
+fooof==1.1.1
+numpy==2.4.6
+scipy==1.18.0
+pandas==3.0.3
+scikit-learn==1.6.1
+joblib==1.4.2
+neurokit2 @ git+https://github.com/neuropsychology/NeuroKit.git@40347c3836187b8fa0d76da926490b9aa49b3efc

@@ -1,0 +1,118 @@
+<!-- Interactivity of the workflow figure of the reports (drawn from workflow.dot): tooltips,
+highlighting of the connections of a step, and download as SVG or PNG (e.g., for a paper). -->
+<style>
+#fig-workflow svg { display: block; width: 100%; max-width: 760px; height: auto; margin: auto; }
+#fig-workflow svg a { text-decoration: none; }
+#fig-workflow svg .node, #fig-workflow svg .edge { transition: opacity 0.15s; }
+#fig-workflow svg.focus .node, #fig-workflow svg.focus .edge { opacity: 0.25; }
+#fig-workflow svg.focus .active { opacity: 1; }
+#fig-workflow svg .node a[href] { cursor: pointer; }
+.workflow-tip { position: fixed; z-index: 1000; display: none; max-width: 320px; padding: 6px 9px; border-radius: 4px; pointer-events: none;
+  font-size: 0.8rem; line-height: 1.35; color: #fff; background: rgba(40, 40, 40, 0.92); }
+.workflow-download { margin-top: -0.5rem; text-align: right; font-size: 0.8rem; }
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const svg = document.querySelector("#fig-workflow svg");
+  if (!svg) return;
+
+  // Quarto sets a fixed size: let the viewBox set the aspect ratio instead
+  svg.removeAttribute("width");
+  svg.removeAttribute("height");
+
+  // Graphviz stores tooltips in links: move them to data attributes (so that the browser does not
+  // show its own), drop the empty links (which would reload the page), and remove the <title>s
+  svg.querySelectorAll("a").forEach((a) => {
+    const group = a.closest("g.node");
+    const text = (a.getAttribute("title") || a.getAttribute("xlink:title") || "").trim();
+    if (group && text) group.dataset.tip = text;
+    a.removeAttribute("title");
+    a.removeAttribute("xlink:title");
+    if (!a.getAttribute("href")) a.removeAttribute("href");
+  });
+  svg.querySelectorAll("g.node, g.edge").forEach((g) => (g.dataset.name = g.querySelector("title").textContent));
+  svg.querySelectorAll("title").forEach((title) => title.remove());
+
+  // Hovering a step shows its tooltip and highlights its connections
+  const tip = document.createElement("div");
+  tip.className = "workflow-tip";
+  document.body.appendChild(tip);
+  const edges = [...svg.querySelectorAll("g.edge")].map((g) => ({ g, ends: g.dataset.name.split("->") }));
+  const nodes = Object.fromEntries([...svg.querySelectorAll("g.node")].map((g) => [g.dataset.name, g]));
+
+  Object.entries(nodes).forEach(([name, node]) => {
+    node.addEventListener("mouseenter", () => {
+      svg.classList.add("focus");
+      node.classList.add("active");
+      edges.filter((e) => e.ends.includes(name)).forEach((e) => {
+        e.g.classList.add("active");
+        e.ends.forEach((end) => nodes[end].classList.add("active"));
+      });
+      if (node.dataset.tip) {
+        tip.textContent = node.dataset.tip;
+        tip.style.display = "block";
+      }
+    });
+    node.addEventListener("mousemove", (event) => {
+      tip.style.left = Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 8) + "px";
+      tip.style.top = event.clientY + 14 + "px";
+    });
+    node.addEventListener("mouseleave", () => {
+      svg.classList.remove("focus");
+      svg.querySelectorAll(".active").forEach((g) => g.classList.remove("active"));
+      tip.style.display = "none";
+    });
+  });
+
+  // Standalone copy: natural size (in points), a font list (CSS does not apply to SVG images), and
+  // none of the interactivity
+  const standalone = () => {
+    const clone = svg.cloneNode(true);
+    const [, , width, height] = clone.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+    ["style", "class", "xlink"].forEach((attribute) => clone.removeAttribute(attribute));
+    clone.setAttribute("width", width + "pt");
+    clone.setAttribute("height", height + "pt");
+    clone.querySelectorAll("[font-family]").forEach((e) => e.setAttribute("font-family", "Helvetica, Arial, sans-serif"));
+    clone.querySelectorAll("a").forEach((a) => a.replaceWith(...a.childNodes));
+    clone.querySelectorAll("g").forEach((g) => {
+      g.removeAttribute("data-name");
+      g.removeAttribute("data-tip");
+    });
+    return { text: new XMLSerializer().serializeToString(clone), width, height };
+  };
+  const save = (blob, file) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = file;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const saveSvg = () => save(new Blob([standalone().text], { type: "image/svg+xml" }), "workflow.svg");
+  const savePng = () => {
+    const { text, width, height } = standalone();
+    const image = new Image();
+    image.onload = () => {
+      const scale = 300 / 72; // 300 dpi at the natural size
+      const canvas = document.createElement("canvas");
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "white";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => save(blob, "workflow.png"));
+    };
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text);
+  };
+
+  const links = document.createElement("div");
+  links.className = "workflow-download";
+  links.innerHTML = 'Download: <a href="#" data-format="svg">SVG</a> · <a href="#" data-format="png">PNG</a>';
+  links.addEventListener("click", (event) => {
+    if (!event.target.dataset.format) return;
+    event.preventDefault();
+    event.target.dataset.format === "svg" ? saveSvg() : savePng();
+  });
+  svg.closest("figure").after(links);
+});
+</script>
