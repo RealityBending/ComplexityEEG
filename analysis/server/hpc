@@ -12,6 +12,10 @@
 #                              (default: --dataset ds005385)
 #   ./hpc smoke [args...]      a test run (1 participant, short partition) in its
 #                              own output dir, data/features/smoke_<date>
+#   ./hpc combine [args...]    only the combine job (after function passes with
+#                              --features, or to finish a run killed at the wall);
+#                              CEEG_AFTER=<jobid>[:<jobid>...] makes it (or the
+#                              array of `run`) wait for these jobs
 #   ./hpc queue                squeue for this user
 #   ./hpc progress             last REPORT / progress line of each log
 #   ./hpc log [key]            tail the newest logs (or those matching key)
@@ -50,10 +54,15 @@ PY_MODULE="${CEEG_PY_MODULE:-Python/3.13.5-GCCcore-14.3.0}"
 EB_MODULES="${CEEG_EB_MODULES:-/mnt/shared/easybuild/modules/all}"
 VENV="${CEEG_VENV:-${USERS_DIR}/venv}"
 
-# Shape of `run`: SHARDS tasks x CPUS recordings in parallel. A recording takes ~8 min
-# of CPU (mostly the embedding dimension) and < 1 GB (smoke test, 2026-11-01), so 10 x 4
-# does the 40 pilot recordings in one wave; the full dataset fits general's 400 CPUs as
-# e.g. 50 x 8.
+# Shape of `run`: SHARDS tasks x CPUS recordings in parallel, on `general` (8 h; `long`
+# and `sussexneuro` are used by other projects). A recording takes ~2 h of CPU with everything
+# (2026-11-03, timed locally: embedding_by_length() ~50 min, embedding_features() ~30 min,
+# complexity_by_length() ~26 min; 2-3x more on a busy node) and < 1 GB, so size each array to
+# ONE WAVE: SHARDS = recordings / CPUS (cached recordings finish in seconds), e.g. 40 x 4 for 40
+# participants (160 recordings). Without the analyses by length (--features), a recording
+# takes ~40 min. Caps: 400 CPUs on general, 550 for
+# the account across all partitions (lab hub, artemis.md#quotas). The cache is written
+# atomically, so a task killed at the wall is resumed by rerunning the same command.
 SHARDS="${CEEG_SHARDS:-10}"
 CPUS="${CEEG_CPUS:-4}"
 MEM_PER_CPU="${CEEG_MEM_PER_CPU:-2G}"
@@ -73,7 +82,8 @@ warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 remote() { "$SSH" "$HPC_ALIAS" "$@"; }
 
 require_link() {
-  remote true 2>/dev/null || die "cannot reach ${HPC_ALIAS}.
+  # </dev/null: ssh would otherwise consume the stdin meant for the command (./hpc sh '...' < file)
+  remote true </dev/null 2>/dev/null || die "cannot reach ${HPC_ALIAS}.
   Is the GlobalProtect VPN connected (portal bond.sussex.ac.uk)?
   Run './hpc check' for detail."
 }
@@ -156,20 +166,35 @@ submit() {
   require_link
   local exports="ALL,CEEG_USERS_DIR=${USERS_DIR},CEEG_PY_MODULE=${PY_MODULE},CEEG_EB_MODULES=${EB_MODULES},CEEG_VENV=${VENV},CEEG_OUT=${out},CEEG_ARGS=${args}"
   local common="--chdir='${USERS_DIR}' --partition='${partition}' --cpus-per-task=${cpus} --mem-per-cpu='${MEM_PER_CPU}' --mail-user='${MAIL_USER}' --export='${exports}'"
-  info "submitting ${tag}: ${shards} shards x ${cpus} CPUs on ${partition}, then combine (make_features.py ${args}${out:+ --out ${out}})"
-  remote "mkdir -p '${SCRATCH_DIR}' && cd '${USERS_DIR}' || exit 1
-    array=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}' --array=0-$((shards - 1)) \
+  # CEEG_AFTER=<jobid>[:<jobid>...] starts the first job once these have ended (e.g., a
+  # combine after the combine jobs of function passes run in parallel)
+  local after="${CEEG_AFTER:+--dependency=afterany:${CEEG_AFTER}}"
+  # With 0 shards, only the combine job is submitted (it also processes what is not cached)
+  local array_cmd="" dependency="$after"
+  if [ "$shards" -gt 0 ]; then
+    info "submitting ${tag}: ${shards} shards x ${cpus} CPUs on ${partition}, then combine (make_features.py ${args}${out:+ --out ${out}})"
+    array_cmd="array=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}' --array=0-$((shards - 1)) ${after} \
       --output='${SCRATCH_DIR}/${tag}_%A_%a.out' --error='${SCRATCH_DIR}/${tag}_%A_%a.err' \
       analysis/server/features.slurm) || { echo 'SUBMIT FAILED (array)'; exit 1; }
-    echo \"  array:   \$array\"
-    combine=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}_combine' --dependency=afterany:\$array \
+    echo \"  array:   \$array\""
+    dependency="--dependency=afterany:\$array"
+  else
+    info "submitting ${tag}: combine only, ${cpus} CPUs on ${partition}${CEEG_AFTER:+ after ${CEEG_AFTER}} (make_features.py ${args}${out:+ --out ${out}})"
+  fi
+  remote "mkdir -p '${SCRATCH_DIR}' && cd '${USERS_DIR}' || exit 1
+    ${array_cmd}
+    combine=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}_combine' ${dependency} \
       --output='${SCRATCH_DIR}/${tag}_combine_%j.out' --error='${SCRATCH_DIR}/${tag}_combine_%j.err' \
       analysis/server/features.slurm) || { echo 'SUBMIT FAILED (combine)'; exit 1; }
-    echo \"  combine: \$combine (after the array)\""
+    echo \"  combine: \$combine${dependency:+ (after ${CEEG_AFTER:-the array})}\""
 }
 
 cmd_run() {
   submit features "$SHARDS" "$CPUS" "$PARTITION" "${CEEG_OUT:-}" "$@"
+}
+
+cmd_combine() {
+  submit features 0 "$CPUS" "$PARTITION" "${CEEG_OUT:-}" "$@"
 }
 
 cmd_smoke() {
@@ -263,7 +288,11 @@ cmd_cancel() {
   require_link
   local target="${1:?usage: ./hpc cancel <jobid|all>}"
   if [ "$target" = all ]; then
-    remote "scancel -u '${HPC_USER}' --name=ceeg_features,ceeg_features_combine,ceeg_smoke,ceeg_smoke_combine && echo 'cancelled the ceeg jobs of ${HPC_USER}'"
+    # By id: scancel --name takes one name, and a list matches nothing yet exits 0
+    # (lab hub, troubleshooting.md#cancel-by-name-matched-nothing)
+    remote "ids=\$(squeue -u '${HPC_USER}' -h -o '%i %j' | awk '\$2 ~ /^ceeg_/ {print \$1}')
+      [ -n \"\$ids\" ] || { echo 'no ceeg jobs'; exit 0; }
+      scancel \$ids && echo \"cancelled \$(echo \$ids | wc -w) ceeg jobs of ${HPC_USER}\""
   else
     remote "scancel '${target}' && echo 'cancelled ${target}'"
   fi
@@ -283,6 +312,7 @@ case "${1:-}" in
   install)  shift; cmd_install "$@" ;;
   run)      shift; cmd_run "$@" ;;
   smoke)    shift; cmd_smoke "$@" ;;
+  combine)  shift; cmd_combine "$@" ;;
   queue)    shift; cmd_queue "$@" ;;
   progress) shift; cmd_progress "$@" ;;
   log)      shift; cmd_log "$@" ;;
@@ -290,5 +320,5 @@ case "${1:-}" in
   pull)     shift; cmd_pull "$@" ;;
   cancel)   shift; cmd_cancel "$@" ;;
   sh)       shift; cmd_sh "$@" ;;
-  *) sed -n '3,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '3,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac

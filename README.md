@@ -11,7 +11,7 @@ This study is a follow-up of [*The Structure of Chaos*](https://github.com/Domin
 ## Roadmap
 
 1. **Identify suitable open-access datasets** *(in progress)*
-2. Preprocess the resting-state recordings and compute the complexity indices *(pilot on 10 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
+2. Preprocess the resting-state recordings and compute the complexity indices *(pilot on 40 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
 3. Estimate the structure of the indices with EGA and assess its stability
 
 ## Usage

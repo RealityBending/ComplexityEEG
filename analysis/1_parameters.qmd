@@ -33,9 +33,7 @@ library(easystats)
 
 The recordings are preprocessed by [`make_features.py`](make_features.py), and their clean epochs re-referenced with three references: average, linked mastoids (TP9/TP10), and current source density (CSD). The CSD (surface Laplacian) is reference-free, and attenuates the activity spread by volume conduction. All references use the same clean epochs, so only the reference differs.
 
-This report is about the choice of the parameters of the complexity indices: the delay, dimension and tolerance of the time-delay embedding, and the length of the segments the indices are computed on (see [Complexity parameters](#complexity-parameters)). The features themselves are analysed in the [second report](2_structure.html).
-
-This pilot uses 10 participants from the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
+This report is about the choice of the parameters of the complexity indices: the [delay](#delay), [dimension](#dimension) and [tolerance](#tolerance) of the time-delay embedding, and the [length of the windows](#window-length) the indices are computed on. The features themselves are analysed in the [second report](2_structure.html).
 
 ```{r}
 df <- read.csv("../data/features/ds005385/features.csv")
@@ -51,6 +49,114 @@ channels <- df |>
   summarise(n = n_distinct(reference), .by = channel) |>
   filter(n == n_distinct(df$reference)) |>
   pull(channel)
+```
+
+This analysis uses the first `r n_distinct(df$participant_id)` participants of the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results. The parameters were chosen on the first 10 participants (the pilot), and are examined here on all of them.
+
+Many complexity indices (e.g., sample, fuzzy and permutation entropy, correlation dimension, recurrence quantification) are computed on a reconstruction of the signal's state space: the time-delay embedding. It requires two parameters: the delay τ between successive coordinates (in samples), and the embedding dimension *m* (the number of coordinates); many indices then also need a tolerance *r*. They can be fixed for all signals, or optimized for each signal. Here, they are estimated for each recording, channel and reference, to see how variable the optimal values are.
+
+The parameters are estimated with NeuroKit2 in all the windows the complexity indices are computed on (`r params$complexity$window_length` s, see [Window length](#window-length)), each standardized, and in all channels (`embedding_features()`). The algorithms take the delay in samples, but it is reported in ms (1 sample = 4 ms at 250 Hz), which is comparable across datasets with different sampling rates. The optimal value of a channel is the median across windows. Unlike the [analysis of the features](2_structure.html), both the `pre` and `post` recordings are used. The two recordings of the same participant, condition and channel (about 2 h apart) show how stable the estimates are.
+
+Each optimal value is chosen from a curve, which shows more than the value itself: whether the criterion is well defined, and how the curve changes between recordings and participants. The curves are shown in two versions:
+
+- **Within participants:** each panel is a participant, and its lines are the conditions and recordings (before and after the battery; line type) and references (colour).
+- **Between participants:** each panel is a condition and reference, and its lines are the participants, before (solid) and after (dashed) the battery, as the two recordings differ less than the conditions. Above each panel is the distribution of the optimal values of all its channels, pooled across participants and recordings. The vertical dashed line is the value selected for the complexity indices.
+
+Each curve is averaged across the channels of a recording. The points mark the optimal value of the recording (median across its channels), which need not be where the criterion falls on the average curve. The mutual information and the delays are on a log scale.
+
+```{r}
+chosen <- params$complexity$window_length # Window length of the complexity indices (s)
+fnn_chosen <- "QC_FNN_m" # False-neighbour curve in the windows of the complexity indices (columns <prefix><m>)
+
+embedding <- df |>
+  filter(channel %in% channels) |>
+  mutate(
+    Delay = Embedding_Delay * ms, # In the windows of the complexity indices
+    task = gsub("([a-z])([A-Z])", "\\1 \\2", task),
+    acquisition = fct_relevel(acquisition, "pre"),
+    reference = factor(reference, levels = names(references), labels = references)
+  )
+
+# Start of the plateau of a false-neighbour curve (columns <prefix><m>): the first dimension after
+# which one more dimension removes less than 5% of the remaining false neighbours (NA if none)
+plateau_start <- function(data, prefix, gain = 0.05) {
+  curves <- as.matrix(select(data, all_of(paste0(prefix, 1:params$embedding$dimension_max))))
+  apply(curves, 1, \(y) which(1 - y[-1] / y[-length(y)] < gain | y[-length(y)] == 0)[1])
+}
+embedding$Dimension_Plateau <- plateau_start(embedding, fnn_chosen) # In the windows of the complexity indices
+for (length in unlist(params$by_length$lengths)) { # By length (channels of the 10-20 system)
+  embedding[[paste0("Dimension_Plateau_", length, "s")]] <- plateau_start(embedding, paste0("QC_FNN_", length, "s_m"))
+}
+
+# Curves (columns <curve><x>) averaged across the channels of each recording, and the optimal
+# values: per channel, and per recording (median across channels) placed on its curve. With
+# floor = TRUE, each curve is shifted so that its minimum is at 0
+get_curves <- function(curve, optimum, scale = 1, floor = FALSE) {
+  keys <- c("participant_id", "task", "acquisition", "reference")
+  curves <- embedding |>
+    pivot_longer(starts_with(curve), names_to = "x", names_prefix = curve, names_transform = list(x = as.integer), values_to = "y") |>
+    summarise(y = mean(y, na.rm = TRUE), .by = c(all_of(keys), x)) |>
+    mutate(x = x * scale)
+  if (floor) {
+    curves <- mutate(curves, y = y - min(y, na.rm = TRUE), .by = all_of(keys))
+  }
+  values <- embedding |>
+    select(all_of(keys), channel, x = all_of(optimum)) |>
+    filter(!is.na(x))
+  chosen <- values |>
+    summarise(x = median(x), .by = all_of(keys)) |>
+    inner_join(nest(curves, .by = all_of(keys)), by = keys) |>
+    mutate(y = map2_dbl(data, x, \(d, x) approx(d$x, d$y, xout = x)$y)) |>
+    select(-data)
+  list(curves = curves, values = values, chosen = chosen)
+}
+
+plot_within <- function(data, y_scale = scale_y_log10()) {
+  data$curves |>
+    mutate(Recording = fct_cross(task, acquisition, sep = ", ")) |>
+    ggplot(aes(x = x, y = y, color = reference)) +
+    geom_line(aes(linetype = Recording)) +
+    geom_point(data = data$chosen) +
+    facet_wrap(~participant_id, ncol = 5) +
+    y_scale +
+    scale_linetype_manual(values = c("solid", "longdash", "dotted", "dotdash")) +
+    labs(color = "Reference") +
+    scale_color_material_d() +
+    theme_modern() +
+    theme(legend.position = "bottom", legend.box = "vertical") # Wider panels, for the labels of the x-axis
+}
+
+# The delay only takes multiples of a sample: one minor tick per possible value. The log scale
+# spreads the short delays, where the optimal values fall, and the chosen delay is labelled
+scale_delay <- function() {
+  delays <- seq(ms, by = ms, length.out = params$embedding$delay_max)
+  breaks <- sort(c(ms, 10, params$embedding$dimension_delay * ms, 50, 100))
+  list(
+    scale_x_log10(breaks = breaks, minor_breaks = delays, guide = guide_axis(minor.ticks = TRUE)),
+    theme(axis.ticks.x = element_line(), axis.minor.ticks.length.x = rel(0.5))
+  )
+}
+
+# The recordings before and after the battery share a panel (they differ less than the conditions).
+# The dashed line is the value selected for the complexity indices
+plot_between <- function(data, selected, side = ggside::geom_xsidedensity, y_scale = scale_y_log10()) {
+  data$curves |>
+    ggplot(aes(x = x, y = y, color = participant_id)) +
+    geom_vline(xintercept = selected, linetype = "dashed", color = "grey20") +
+    geom_line(aes(linetype = acquisition), alpha = 0.6) +
+    geom_point(data = data$chosen, aes(shape = acquisition)) +
+    side(data = data$values, aes(x = x, y = after_stat(density)), inherit.aes = FALSE, fill = "grey70", color = NA) +
+    ggside::geom_xsidevline(xintercept = selected, linetype = "dashed", color = "grey20") +
+    facet_grid(reference ~ task) +
+    y_scale +
+    ggside::scale_xsidey_continuous(breaks = NULL) +
+    scale_linetype_manual(values = c(pre = "solid", post = "dashed")) +
+    scale_shape_manual(values = c(pre = 16, post = 1)) +
+    labs(color = "Participant", linetype = "Recording", shape = "Recording") +
+    scale_color_material_d() +
+    theme_modern() +
+    theme(ggside.panel.scale = 0.3)
+}
 ```
 
 ### Quality control
@@ -104,131 +210,28 @@ qc_long |>
   theme_modern()
 ```
 
-## Complexity parameters
+## Delay
 
-Many complexity indices (e.g., sample, fuzzy and permutation entropy, correlation dimension, recurrence quantification) are computed on a reconstruction of the signal's state space: the time-delay embedding. It requires two parameters: the delay τ between successive coordinates (in samples), and the embedding dimension *m* (the number of coordinates); many indices then also need a tolerance *r*. They can be fixed for all signals, or optimized for each signal. Here, they are estimated for each recording, channel and reference, to see how variable the optimal values are.
-
-The parameters are estimated with NeuroKit2 in the segments the complexity indices are computed on (`r params$complexity$segment_length` s, see [Signal length](#signal-length)), each standardized: the delay in all segments and the tolerance in 3 evenly spaced segments, in all channels (`embedding_features()`), and the dimension, which is slow to estimate, in 3 evenly spaced segments of the 19 channels of the 10–20 system (the windows of the [analysis by length](#length-parameters), `embedding_by_length()`). The algorithms take the delay in samples, but it is reported in ms (1 sample = 4 ms at 250 Hz), which is comparable across datasets with different sampling rates. The optimal value of a channel is the median across segments. Unlike the [analysis of the features](2_structure.html), both the `pre` and `post` recordings are used. The two recordings of the same participant, condition and channel (about 2 h apart) show how stable the estimates are.
-
-Each optimal value is chosen from a curve, which shows more than the value itself: whether the criterion is well defined, and how the curve changes between recordings and participants. The curves are shown in two versions:
-
-- **Within participants:** each panel is a participant, and its lines are the conditions and recordings (before and after the battery; line type) and references (colour).
-- **Between participants:** each panel is a condition and reference, and its lines are the participants, before (solid) and after (dashed) the battery, as the two recordings differ less than the conditions. Above each panel is the distribution of the optimal values of all its channels, pooled across participants and recordings.
-
-Each curve is averaged across the channels of a recording. The points mark the optimal value of the recording (median across its channels), which need not be where the criterion falls on the average curve. The mutual information and the delays are on a log scale. The false-neighbour curves are shifted so that their minimum is at 0, so that their shapes can be compared across recordings.
-
-```{r}
-chosen <- params$complexity$segment_length # Segment length of the complexity indices (s)
-fnn_chosen <- paste0("QC_FNN_", chosen, "s_m") # False-neighbour curve at that length (columns <prefix><m>)
-
-embedding <- df |>
-  filter(channel %in% channels) |>
-  mutate(
-    Delay = Embedding_Delay * ms, # In the segments of the complexity indices
-    task = gsub("([a-z])([A-Z])", "\\1 \\2", task),
-    acquisition = fct_relevel(acquisition, "pre"),
-    reference = factor(reference, levels = names(references), labels = references)
-  )
-
-# Start of the plateau of a false-neighbour curve (columns <prefix><m>): the first dimension after
-# which one more dimension removes less than 5% of the remaining false neighbours (NA if none)
-plateau_start <- function(data, prefix, gain = 0.05) {
-  curves <- as.matrix(select(data, all_of(paste0(prefix, 1:params$embedding$dimension_max))))
-  apply(curves, 1, \(y) which(1 - y[-1] / y[-length(y)] < gain | y[-length(y)] == 0)[1])
-}
-for (length in unlist(params$by_length$lengths)) {
-  embedding[[paste0("Dimension_Plateau_", length, "s")]] <- plateau_start(embedding, paste0("QC_FNN_", length, "s_m"))
-}
-
-# Curves (columns <curve><x>) averaged across the channels of each recording, and the optimal
-# values: per channel, and per recording (median across channels) placed on its curve. With
-# floor = TRUE, each curve is shifted so that its minimum is at 0
-get_curves <- function(curve, optimum, scale = 1, floor = FALSE) {
-  keys <- c("participant_id", "task", "acquisition", "reference")
-  curves <- embedding |>
-    pivot_longer(starts_with(curve), names_to = "x", names_prefix = curve, names_transform = list(x = as.integer), values_to = "y") |>
-    summarise(y = mean(y, na.rm = TRUE), .by = c(all_of(keys), x)) |>
-    mutate(x = x * scale)
-  if (floor) {
-    curves <- mutate(curves, y = y - min(y, na.rm = TRUE), .by = all_of(keys))
-  }
-  values <- embedding |>
-    select(all_of(keys), channel, x = all_of(optimum)) |>
-    filter(!is.na(x))
-  chosen <- values |>
-    summarise(x = median(x), .by = all_of(keys)) |>
-    inner_join(nest(curves, .by = all_of(keys)), by = keys) |>
-    mutate(y = map2_dbl(data, x, \(d, x) approx(d$x, d$y, xout = x)$y)) |>
-    select(-data)
-  list(curves = curves, values = values, chosen = chosen)
-}
-
-plot_within <- function(data, y_scale = scale_y_log10()) {
-  data$curves |>
-    mutate(Recording = fct_cross(task, acquisition, sep = ", ")) |>
-    ggplot(aes(x = x, y = y, color = reference)) +
-    geom_line(aes(linetype = Recording)) +
-    geom_point(data = data$chosen) +
-    facet_wrap(~participant_id, ncol = 3) +
-    y_scale +
-    scale_linetype_manual(values = c("solid", "longdash", "dotted", "dotdash")) +
-    labs(color = "Reference") +
-    scale_color_material_d() +
-    theme_modern()
-}
-
-# The delay only takes multiples of a sample: one minor tick per possible value. The log scale
-# spreads the short delays, where the optimal values fall, and the chosen delay is labelled
-scale_delay <- function() {
-  delays <- seq(ms, by = ms, length.out = params$embedding$delay_max)
-  breaks <- sort(c(ms, 10, params$embedding$dimension_delay * ms, 50, 100))
-  list(
-    scale_x_log10(breaks = breaks, minor_breaks = delays, guide = guide_axis(minor.ticks = TRUE)),
-    theme(axis.ticks.x = element_line(), axis.minor.ticks.length.x = rel(0.5))
-  )
-}
-
-# The recordings before and after the battery share a panel (they differ less than the conditions)
-plot_between <- function(data, side = ggside::geom_xsidedensity, y_scale = scale_y_log10()) {
-  data$curves |>
-    ggplot(aes(x = x, y = y, color = participant_id)) +
-    geom_line(aes(linetype = acquisition)) +
-    geom_point(data = data$chosen, aes(shape = acquisition)) +
-    side(data = data$values, aes(x = x, y = after_stat(density)), inherit.aes = FALSE, fill = "grey70", color = NA) +
-    facet_grid(reference ~ task) +
-    y_scale +
-    ggside::scale_xsidey_continuous(breaks = NULL) +
-    scale_linetype_manual(values = c(pre = "solid", post = "dashed")) +
-    scale_shape_manual(values = c(pre = 16, post = 1)) +
-    labs(color = "Participant", linetype = "Recording", shape = "Recording") +
-    scale_color_material_d() +
-    theme_modern() +
-    theme(ggside.panel.scale = 0.3)
-}
-```
-
-### Delay
-
-The delay is the first local minimum of the mutual information between the signal and its delayed version (Fraser & Swinney, 1986), estimated in every segment. Unlike autocorrelation-based methods, which only reflect the power spectrum, mutual information also captures nonlinear dependence. The curve of a channel is the mean across its segments (like a Welch spectrum).
+The delay is the first local minimum of the mutual information between the signal and its delayed version (Fraser & Swinney, 1986), estimated in every window. Unlike autocorrelation-based methods, which only reflect the power spectrum, mutual information also captures nonlinear dependence. The curve of a channel is the mean across its windows (like a Welch spectrum).
 
 ```{r}
 delay <- get_curves("QC_MI_tau", "Delay", scale = ms)
 ```
 
-#### Within participants
+### Within participants
 
 ```{r}
 #| label: fig-delay-within
 #| fig-cap: "Delay: mutual information curves of each participant"
 #| fig-width: 10
-#| fig-height: 9
+#| fig-height: !expr 1.6 * ceiling(n_distinct(df$participant_id) / 5) + 1.5
 
 plot_within(delay) +
   scale_delay() +
   labs(x = "Delay (ms)", y = "Mutual information")
 ```
 
-#### Between participants
+### Between participants
 
 ```{r}
 #| label: fig-delay-between
@@ -236,25 +239,25 @@ plot_within(delay) +
 #| fig-width: 10
 #| fig-height: 8
 
-plot_between(delay) +
+plot_between(delay, params$embedding$dimension_delay * ms) +
   scale_delay() +
   labs(x = "Delay (ms)", y = "Mutual information")
 ```
 
 ::: {.callout-note title="Chosen delay"}
-The delay chosen for the rest of the analysis is `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms): the median optimal delay of this pilot, first estimated in 2-s epochs, and within a sample of its median in the segments of the indices (`r sprintf("%.0f", median(embedding$Delay, na.rm = TRUE))` ms). It is labelled on the x-axes above.
+The delay chosen for the rest of the analysis is `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms): the median optimal delay of the pilot, first estimated in 2-s epochs, and within a sample of its median in the windows of the indices (`r sprintf("%.0f", median(embedding$Delay, na.rm = TRUE))` ms). It is labelled on the x-axes above, and marked by the dashed line of the figure between participants.
 :::
 
-### Dimension
+## Dimension
 
-When a dimension is added to the embedding, neighbours that were only close because the space was too small (false neighbours) move apart (Kennel et al., 1992). For a deterministic, low-dimensional system, the proportion of false neighbours drops to about 0 at the sufficient dimension. For a stochastic signal, it drops but levels off above 0 (noise), and the sufficient dimension is where it levels off. NeuroKit2's criterion, the first dimension at which the proportion falls below 1.85 times its minimum, takes the elbow of the curve, before it levels off. We therefore take the start of the plateau: the first dimension after which one more dimension removes less than 5% of the remaining false neighbours. The curves also depend on the length of the signal: with more points, neighbours are closer, finer (noisier) structure is resolved, and the curves shift towards higher dimensions (see [Signal length](#length-parameters)).
+When a dimension is added to the embedding, neighbours that were only close because the space was too small (false neighbours) move apart (Kennel et al., 1992). For a deterministic, low-dimensional system, the proportion of false neighbours drops to about 0 at the sufficient dimension. For a stochastic signal, it drops but levels off above 0 (noise), and the sufficient dimension is where it levels off. NeuroKit2's criterion, the first dimension at which the proportion falls below 1.85 times its minimum, takes the elbow of the curve, before it levels off. We therefore take the start of the plateau: the first dimension after which one more dimension removes less than 5% of the remaining false neighbours. The curves also depend on the length of the signal: with more points, neighbours are closer, finer (noisier) structure is resolved, and the curves shift towards higher dimensions (see [Window length](#length-parameters)).
 
-The dimension is estimated in `r params$by_length$n_windows` evenly spaced segments of `r chosen` s per recording (it is slow to estimate), in the `r length(params$by_length$channels)` channels of the 10–20 system, with a delay fixed for all signals (as the complexity indices will be): `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms), the median optimal delay of this pilot. The curve of a channel is the median across these segments, and its plateau is taken from that curve. These segments are the `r chosen`-s windows of the [analysis by length](#length-parameters).
+The proportion of false neighbours is computed for *m* = 1 to `r params$embedding$dimension_max`, in all the windows of the complexity indices (`r chosen` s), with the delay fixed for all signals (as the complexity indices will be): `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms). The curve of a channel is the median across its windows, and its plateau is taken from that curve.
 
 Each curve is shifted so that its minimum (the floor, given below) is at 0, and shown on a linear scale, so that the shapes of the curves can be compared.
 
 ```{r}
-plateau_chosen <- paste0("Dimension_Plateau_", chosen, "s")
+plateau_chosen <- "Dimension_Plateau"
 dimension <- get_curves(fnn_chosen, plateau_chosen, floor = TRUE)
 scale_fnn <- scale_y_continuous(labels = scales::label_percent())
 
@@ -268,22 +271,24 @@ recording_plateau <- unshifted |>
   pivot_wider(names_from = x, values_from = y, names_prefix = fnn_chosen) |>
   plateau_start(fnn_chosen)
 plateau_share <- function(m, gain = 0.05) mean(plateau_start(embedding, fnn_chosen, gain) == m, na.rm = TRUE) # Proportion of channels
+fnn_median <- summarise(unshifted, y = 100 * median(y, na.rm = TRUE), .by = c(task, x)) # Median of the recordings, in percent
+fnn_closed <- function(m) fnn_median$y[fnn_median$task == "Eyes Closed" & fnn_median$x == m]
 ```
 
-#### Within participants
+### Within participants
 
 ```{r}
 #| label: fig-dimension-within
 #| fig-cap: "Dimension: false-neighbour curves of each participant"
 #| fig-width: 10
-#| fig-height: 9
+#| fig-height: !expr 1.6 * ceiling(n_distinct(df$participant_id) / 5) + 1.5
 
 plot_within(dimension, y_scale = scale_fnn) +
   scale_x_continuous(breaks = 1:10) +
   labs(x = "Embedding dimension (m)", y = "False Neighbours")
 ```
 
-#### Between participants
+### Between participants
 
 The optimal dimensions (start of the plateau) are shown as a histogram, since they take few values.
 
@@ -293,44 +298,44 @@ The optimal dimensions (start of the plateau) are shown as a histogram, since th
 #| fig-width: 10
 #| fig-height: 8
 
-plot_between(dimension, side = \(...) ggside::geom_xsidehistogram(..., binwidth = 0.5, center = 0), y_scale = scale_fnn) +
+plot_between(dimension, params$complexity$dimension, side = \(...) ggside::geom_xsidehistogram(..., binwidth = 0.5, center = 0), y_scale = scale_fnn) +
   scale_x_continuous(breaks = 1:10) +
   labs(x = "Embedding dimension (m)", y = "False Neighbours")
 ```
 
-In most recordings, whatever the participant, condition or reference, the curves fall steeply up to *m* = 4 and level off from *m* = 5. The plateau starts at *m* = 5 in `r round(100 * plateau_share(5))`% of the channels (*m* = 4 in `r round(100 * plateau_share(4))`%, *m* = 6 in `r round(100 * plateau_share(6))`%) and in `r round(100 * mean(recording_plateau == 5, na.rm = TRUE))`% of the recording-average curves, while NeuroKit2's criterion picks the elbow, one dimension earlier (*m* = 4 in `r round(100 * mean(round(embedding[[paste0("Dimension_FNN_", chosen, "s")]]) == 4, na.rm = TRUE))`% of the channels). The threshold of 5% matters for the spread, not for the mode: with 2% or 10%, the plateau still starts at *m* = 5 in most channels (`r round(100 * plateau_share(5, 0.02))`% and `r round(100 * plateau_share(5, 0.10))`%), the others moving to *m* = 6 or *m* = 4. The floor is well above 0 (`r round(100 * fnn_floor$Floor[fnn_floor$task == "Eyes Closed"])`% of false neighbours with the eyes closed and `r round(100 * fnn_floor$Floor[fnn_floor$task == "Eyes Open"])`% with the eyes open; median of the recordings), as expected from a stochastic signal: the remaining false neighbours are due to noise, which further dimensions do not unfold.
+In most recordings, whatever the participant, condition or reference, the curves fall steeply up to *m* = 4 and level off from *m* = 5. The plateau starts at *m* = 5 in `r round(100 * plateau_share(5))`% of the channels (*m* = 4 in `r round(100 * plateau_share(4))`%, *m* = 6 in `r round(100 * plateau_share(6))`%) and in `r round(100 * mean(recording_plateau == 5, na.rm = TRUE))`% of the recording-average curves, while NeuroKit2's criterion picks the elbow, one dimension earlier (*m* = 4 in `r round(100 * mean(round(embedding$Dimension_FNN) == 4, na.rm = TRUE))`% of the channels). The threshold of 5% matters, since going from *m* = 4 to 5 removes about 10% of the remaining false neighbours (with the eyes closed, from `r sprintf("%.1f", fnn_closed(4))`% to `r sprintf("%.1f", fnn_closed(5))`%, median of the recordings), and further dimensions almost none: with 2%, the plateau still starts at *m* = 5 in most channels (`r round(100 * plateau_share(5, 0.02))`%, *m* = 6 in `r round(100 * plateau_share(6, 0.02))`%), but with 10% it is split between *m* = 4 (`r round(100 * plateau_share(4, 0.10))`%) and *m* = 5 (`r round(100 * plateau_share(5, 0.10))`%). *m* = 5 is the first dimension after which the curve is flat. The floor is well above 0 (`r round(100 * fnn_floor$Floor[fnn_floor$task == "Eyes Closed"])`% of false neighbours with the eyes closed and `r round(100 * fnn_floor$Floor[fnn_floor$task == "Eyes Open"])`% with the eyes open; median of the recordings), as expected from a stochastic signal: the remaining false neighbours are due to noise, which further dimensions do not unfold.
 
-### Tolerance
+## Tolerance
 
-Sample, approximate and fuzzy entropy, like recurrence measures, count the pairs of embedded vectors that are closer than a tolerance *r* (the largest difference between their coordinates, in SD of the signal). The usual value of 0.2 SD was proposed for *m* = 2. With more dimensions, vectors are further apart, so that the same tolerance leaves fewer pairs: with *m* = 5 and 0.2 SD, sample entropy is undefined in 23% of 2-s segments (see [Indices](#length-indices)).
+Sample, approximate and fuzzy entropy, like recurrence measures, count the pairs of embedded vectors that are closer than a tolerance *r* (the largest difference between their coordinates, in SD of the signal). The usual value of 0.2 SD was proposed for *m* = 2. With more dimensions, vectors are further apart, so that the same tolerance leaves fewer pairs: with *m* = 5 and 0.2 SD, sample entropy is undefined in 27% of 2-s windows (see [Indices](#length-indices)).
 
-As *r* increases, approximate entropy rises from about 0 (each vector only matches itself) to a maximum, then falls (all vectors match). The tolerance at its maximum is a data-driven choice (Lu et al., 2008; Chen et al., 2008). It is estimated with the settings chosen for the complexity indices (see [Signal length](#signal-length)): in segments of `r params$complexity$segment_length` s, with *m* = `r params$complexity$dimension` and the delay of `r params$embedding$dimension_delay * ms` ms, for tolerances of `r params$complexity$tolerance_range[[1]]`–`r params$complexity$tolerance_range[[2]]` SD. This is slow, so only `r params$complexity$tolerance_n_segments` evenly spaced segments per recording are used, and the curve of a channel is the median across them. The dashed line is the usual 0.2 SD.
+As *r* increases, approximate entropy rises from about 0 (each vector only matches itself) to a maximum, then falls (all vectors match). The tolerance at its maximum is a data-driven choice (Lu et al., 2008; Chen et al., 2008). It is estimated with the settings chosen for the complexity indices (see [Window length](#window-length)): in windows of `r params$complexity$window_length` s, with *m* = `r params$complexity$dimension` and the delay of `r params$embedding$dimension_delay * ms` ms, for `r length(params$complexity$tolerance_values)` tolerances from `r first(params$complexity$tolerance_values)` to `r last(params$complexity$tolerance_values)` SD: 0.04 SD apart where the optima fell in the pilot (0.44–0.88 SD), and further apart outside, where only the shape of the curve matters. The maximum is refined between them, with the parabola through the largest value and its two neighbours. It is estimated in all the windows, in all channels, and the curve of a channel is the median across its windows. The dotted line is the usual 0.2 SD.
 
 ```{r}
 tolerance <- get_curves("QC_ApEn_r", "Embedding_Tolerance", scale = 0.01)
 
 scale_tolerance <- function() {
   list(
-    geom_vline(xintercept = 0.2, linetype = "dashed", color = "grey50"),
+    geom_vline(xintercept = 0.2, linetype = "dotted", color = "grey50"), # Dotted, unlike the selected value
     scale_x_continuous(breaks = c(0.2, 0.6, 1)) # Away from the edges, where the labels of adjacent panels collide
   )
 }
 ```
 
-#### Within participants
+### Within participants
 
 ```{r}
 #| label: fig-tolerance-within
 #| fig-cap: "Tolerance: approximate entropy curves of each participant"
 #| fig-width: 10
-#| fig-height: 9
+#| fig-height: !expr 1.6 * ceiling(n_distinct(df$participant_id) / 5) + 1.5
 
 plot_within(tolerance, y_scale = scale_y_continuous()) +
   scale_tolerance() +
   labs(x = "Tolerance (r, SD)", y = "Approximate entropy")
 ```
 
-#### Between participants
+### Between participants
 
 ```{r}
 #| label: fig-tolerance-between
@@ -338,7 +343,7 @@ plot_within(tolerance, y_scale = scale_y_continuous()) +
 #| fig-width: 10
 #| fig-height: 8
 
-plot_between(tolerance, y_scale = scale_y_continuous()) +
+plot_between(tolerance, params$complexity$tolerance, y_scale = scale_y_continuous()) +
   scale_tolerance() +
   labs(x = "Tolerance (r, SD)", y = "Approximate entropy")
 ```
@@ -356,45 +361,40 @@ shape <- tolerance$curves |>
     .by = c(participant_id, task, acquisition, reference)
   )
 
-# NeuroKit2's "makowski" heuristic, for the chosen dimension and segment length
+# NeuroKit2's "makowski" heuristic, for the chosen dimension and window length
 m <- params$complexity$dimension
-n <- params$complexity$segment_length * params$sfreq
+n <- params$complexity$window_length * params$sfreq
 heuristic <- 0.2811 * (m - 1) + 0.0049 * log(n) - 0.02 * (m - 1) * log(n)
 ```
 
 The curves have the same shape for all participants, conditions, recordings and references, and so do their maxima. The optimal tolerance is `r sprintf("%.2f", median(optimal_r))` SD (median of the channels; 90% between `r sprintf("%.2f", quantile(optimal_r, 0.05))` and `r sprintf("%.2f", quantile(optimal_r, 0.95))`), and the mean of a recording ranges from `r sprintf("%.2f", min(recording_r))` to `r sprintf("%.2f", max(recording_r))` SD. The top of the curves is flat: approximate entropy is within 5% of its maximum from about `r sprintf("%.2f", median(shape$low))` to `r sprintf("%.2f", median(shape$high))` SD, so values in this range make little difference. NeuroKit2's `makowski` heuristic, derived from simulated signals, gives a close value (`r sprintf("%.2f", heuristic)` SD for *m* = `r m` and `r n` points).
 
-The usual 0.2 SD is far below the optimum: approximate entropy is only `r round(100 * median(shape$at_02))`% of its maximum there (median of the recordings), since few vectors have neighbours other than themselves within 0.2 SD in `r m` dimensions. With it, sample entropy is undefined in many short segments, and approximate entropy orders the participants differently in short segments and is less reliable in long ones (see [Indices](#length-indices), where both tolerances are compared).
+The usual 0.2 SD is far below the optimum: approximate entropy is only `r round(100 * median(shape$at_02))`% of its maximum there (median of the recordings), since few vectors have neighbours other than themselves within 0.2 SD in `r m` dimensions. With it, sample entropy is undefined in many short windows, and approximate entropy orders the participants differently in short windows and, with *m* = 5, is less reliable in them (see [Indices](#length-indices), where both tolerances are compared).
 
 ::: {.callout-note title="Chosen tolerance"}
-The tolerance chosen for the complexity indices is `r sprintf("%.2f", params$complexity$tolerance)` SD (the median optimal value of the pilot), fixed for all signals. It is specific to *m* = `r m` and `r params$complexity$segment_length`-s segments: the optimum depends on both (see [Parameters](#length-parameters)), so it must be estimated again if the dimension or the segment length change. Accordingly, the analysis of the indices by length uses the optimal tolerance of each length and dimension.
+The tolerance chosen for the complexity indices is `r sprintf("%.2f", params$complexity$tolerance)` SD (the median optimal value of the pilot, in 3 windows per recording; `r sprintf("%.2f", median(optimal_r))` SD here, in all windows), fixed for all signals. It is specific to *m* = `r m` and `r params$complexity$window_length`-s windows: the optimum depends on both (see [Parameters](#length-parameters)), so it must be estimated again if the dimension or the window length change. Accordingly, the analysis of the indices by length uses the optimal tolerance of each length and dimension.
 :::
 
-### Signal length
+## Window length
 
-Both the parameters and the complexity indices depend on the length of the signal they are computed on, and on each other: the parameters of an index must match the length it is computed on. Both are therefore examined at the same lengths (`r paste(unlist(params$by_length$lengths), collapse = ", ")` s), in pieces of consecutive clean epochs (so that none spans a rejected epoch), each standardized, and in the same `r length(params$by_length$channels)` channels of the 10–20 system (to limit the computation time). They only differ in how many pieces of each length are used:
-
-- **Parameters:** they are estimated in up to `r params$by_length$n_windows` evenly spaced *windows* of each length, as an estimate only needs a sample of the recording.
-- **Indices:** they are computed in all the non-overlapping *segments* of each length, which cover the recording, so that the total amount of data is about the same for all lengths and only the length of the segments differs.
-
-The windows of a length are some of its segments.
+The complexity indices depend on the length of the windows they are computed on, and so do their parameters, which must therefore match it. Both are examined at the same lengths (`r paste(unlist(params$by_length$lengths), collapse = ", ")` s), in the same `r length(params$by_length$channels)` channels of the 10–20 system (to limit the computation time), and in all the non-overlapping windows of each length, which cover the recording, so that the total amount of data is about the same for all lengths and only the length of the windows differs. The windows are made of consecutive clean epochs (so that none spans a rejected epoch), and each is standardized.
 
 ```{r}
 lengths <- unlist(params$by_length$lengths)
 ```
 
-#### Parameters {#length-parameters}
+### Parameters {#length-parameters}
 
-The parameters above are estimated at the chosen length (`r chosen` s). Here, all three are estimated in windows of each length (the `r chosen`-s windows are the segments of the dimension above), and the estimate of a channel is the median across its windows. The dimension uses the fixed delay, and the tolerance the fixed delay and *m* = `r paste(unlist(params$by_length$dimensions), collapse = " and ")`.
+The parameters above are estimated at the chosen length (`r chosen` s), in all channels. Here, all three are estimated in all the windows of each length (those of the [indices](#length-indices)), in the `r length(params$by_length$channels)` channels of the 10–20 system, and the estimate of a channel is the median across its windows. The dimension uses the fixed delay, and the tolerance the fixed delay and *m* = `r paste(unlist(params$by_length$dimensions), collapse = " and ")`.
 
 ```{r}
-# Recordings without enough consecutive clean epochs have fewer windows of the longest lengths
+# Windows per recording: recordings with more rejected epochs have fewer windows, the longest ones most
 embedding |>
   select(participant_id, task, acquisition, reference, starts_with("QC_Windows_")) |>
   distinct() |>
   pivot_longer(starts_with("QC_Windows_"), names_to = "Length", names_pattern = "(\\d+)s", names_transform = as.integer) |>
-  count(Length, Windows = value) |>
-  pivot_wider(names_from = Windows, values_from = n, values_fill = 0, names_prefix = "Windows: ")
+  filter(!is.na(value)) |> # The channels outside the 10-20 system have no windows by length
+  summarise(Median = median(value), Min = min(value), Max = max(value), .by = Length)
 ```
 
 The curves are averaged across the channels of each recording, and shifted so that their minimum is at 0, as above. The lines are their median across recordings, and the ribbons their interquartile range.
@@ -424,9 +424,21 @@ embedding |>
   theme_modern()
 ```
 
-With longer windows, the curves fall more slowly (with the eyes closed and the average reference, 15% of false neighbours at *m* = 3 in 2-s windows, but 28% in 10-s windows). They level off at about the same floor, but later: from *m* = 4 in 2-s windows, and from *m* = 5 in longer windows, increasingly so (at *m* = 4, the curve is 0.7 percentage points above its value at *m* = 5 in 4-s windows, 1.0 in 6-s windows and 1.7 in 10-s windows). With more points, the nearest neighbours are closer, so that smaller separations (finer structure, including noise) are counted as false neighbours. For a deterministic, low-dimensional system, the estimate would converge to the true dimension as the signal gets longer. For the EEG, it shifts by one dimension between 2 and 6 s.
+```{r}
+# The curves before the shift, with the eyes closed and the average reference (median of the
+# recordings), in percent
+fnn_length <- embedding |>
+  filter(task == "Eyes Closed", reference == "Average") |>
+  pivot_longer(matches("^QC_FNN_\\d+s_m"), names_to = c("length", "m"), names_pattern = "QC_FNN_(\\d+)s_m(\\d+)", names_transform = as.integer, values_to = "y") |>
+  summarise(y = mean(y, na.rm = TRUE), .by = c(participant_id, acquisition, length, m)) |>
+  summarise(y = 100 * median(y, na.rm = TRUE), .by = c(length, m))
+fnn_at <- function(L, m) fnn_length$y[fnn_length$length == L & fnn_length$m == m]
+gap <- function(L) sprintf("%.1f", fnn_at(L, 4) - fnn_at(L, 5)) # Percentage points
+```
 
-The approximate entropy curves the tolerance is chosen from (see [Tolerance](#tolerance)), with the chosen dimension (*m* = `r params$complexity$dimension`), averaged like the false-neighbour curves. The dashed line is the usual 0.2 SD.
+With longer windows, the curves fall more slowly (with the eyes closed and the average reference, `r round(fnn_at(2, 3))`% of false neighbours at *m* = 3 in 2-s windows, but `r round(fnn_at(10, 3))`% in 10-s windows). They level off at about the same floor, but later: from *m* = 4 in 2-s windows, and from *m* = 5 in longer windows, increasingly so (at *m* = 4, the curve is `r gap(4)` percentage points above its value at *m* = 5 in 4-s windows, `r gap(6)` in 6-s windows and `r gap(10)` in 10-s windows). With more points, the nearest neighbours are closer, so that smaller separations (finer structure, including noise) are counted as false neighbours. For a deterministic, low-dimensional system, the estimate would converge to the true dimension as the signal gets longer. For the EEG, it shifts by one dimension between 2 and 6 s.
+
+The approximate entropy curves the tolerance is chosen from (see [Tolerance](#tolerance)), with the chosen dimension (*m* = `r params$complexity$dimension`), averaged like the false-neighbour curves. The dotted line is the usual 0.2 SD.
 
 ```{r}
 #| label: fig-length-apen
@@ -444,7 +456,7 @@ embedding |>
   summarise(Median = median(y), CI_low = quantile(y, 0.25), CI_high = quantile(y, 0.75), .by = c(task, reference, length, r)) |>
   mutate(r = r / 100, Length = factor(length, levels = lengths, labels = paste(lengths, "s"))) |>
   ggplot(aes(x = r, y = Median, color = Length, fill = Length)) +
-  geom_vline(xintercept = 0.2, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = 0.2, linetype = "dotted", color = "grey50") +
   geom_ribbon(aes(ymin = CI_low, ymax = CI_high), alpha = 0.1, color = NA) +
   geom_line() +
   facet_grid(reference ~ task) +
@@ -454,9 +466,23 @@ embedding |>
   theme_modern()
 ```
 
-The curves have the same shape at all lengths, but in longer windows their maximum is higher and at smaller tolerances, as more vectors have close neighbours. At 0.2 SD, approximate entropy is far below its maximum at all lengths, and more so in short windows: with *m* = 5, it is 2% of its maximum in 2-s windows and 8% in 10-s windows (median of the channels).
+```{r}
+# Optimal tolerance by dimension and length, NeuroKit2's heuristic for it, and approximate entropy
+# at 0.2 SD relative to its maximum (medians of the channels)
+tol_length <- expand_grid(m = unlist(params$by_length$dimensions), length = lengths) |>
+  mutate(
+    r = map2_dbl(m, length, \(m, L) median(embedding[[sprintf("Tolerance_MaxApEn_m%d_%ds", m, L)]], na.rm = TRUE)),
+    at_02 = map2_dbl(m, length, \(m, L) median(embedding[[sprintf("QC_ApEn_m%d_%ds_r20", m, L)]] / embedding[[sprintf("QC_ApEnMax_m%d_%ds", m, L)]], na.rm = TRUE)),
+    heuristic = 0.2811 * (m - 1) + 0.0049 * log(length * params$sfreq) - 0.02 * (m - 1) * log(length * params$sfreq),
+    used = map2_dbl(m, length, \(m, L) params$by_length$tolerances[[as.character(m)]][[match(L, lengths)]]) # By the indices by length
+  )
+tol <- function(m, L, column = "r") tol_length[[column]][tol_length$m == m & tol_length$length == L]
+tol_long <- range(map_dbl(c(6, 8, 10), \(L) tol(m_chosen, L))) # From 6 s on, with the chosen dimension
+```
 
-The optimal values of each channel, pooled across recordings: the points are the medians, and the lines the 50% and 90% intervals. The dashed line is the chosen delay. The tolerance is that of the chosen dimension (*m* = `r params$complexity$dimension`).
+The curves have the same shape at all lengths, but in longer windows their maximum is higher and at smaller tolerances, as more vectors have close neighbours. At 0.2 SD, approximate entropy is far below its maximum at all lengths, and more so in short windows: with *m* = `r m_chosen`, it is `r round(100 * tol(m_chosen, 2, "at_02"))`% of its maximum in 2-s windows and `r round(100 * tol(m_chosen, 10, "at_02"))`% in 10-s windows (median of the channels).
+
+The distributions of the optimal values of the channels, pooled across recordings (half-violins; histograms for the dimension, which only takes integer values), with their medians (points) and 50% and 90% intervals (lines). The dashed line is the chosen delay. The tolerance is that of the chosen dimension (*m* = `r params$complexity$dimension`).
 
 ```{r}
 #| label: fig-length-parameters
@@ -473,38 +499,50 @@ parameters <- c(
 estimates <- embedding |>
   select(participant_id, task, acquisition, reference, channel, matches(paste0("^(Delay_Fraser1986|Dimension_Plateau|Tolerance_MaxApEn_m", m_chosen, ")_\\d+s$"))) |>
   pivot_longer(matches("_\\d+s$"), names_to = c("Parameter", "length"), names_pattern = "(.*)_(\\d+)s", names_transform = list(length = as.integer)) |>
+  filter(!is.na(value)) |>
   mutate(
     value = if_else(Parameter == "Delay_Fraser1986", value * ms, value),
-    Parameter = factor(Parameter, levels = names(parameters), labels = parameters)
+    Parameter = factor(Parameter, levels = names(parameters), labels = parameters),
+    length = factor(length, levels = lengths)
   )
 
 chosen_delay <- tibble(Parameter = factor("Delay (ms)", levels = parameters), y = params$embedding$dimension_delay * ms)
 
+# Half-violins of one parameter. The delays are multiples of a sample (or halfway between, as
+# medians), so their density is smoothed more, and the dimensions are integers (histograms)
+halfeye <- function(parameter, ...) {
+  ggdist::stat_halfeye(
+    data = \(d) filter(d, Parameter == parameter), ...,
+    position = position_dodge(width = 0.9), .width = c(0.5, 0.9), scale = 0.7, normalize = "groups",
+    slab_alpha = 0.4, point_size = 1.2
+  )
+}
+
 estimates |>
-  ggplot(aes(x = length, y = value, color = reference)) +
+  ggplot(aes(x = length, y = value, color = reference, fill = reference)) +
   geom_hline(data = chosen_delay, aes(yintercept = y), color = "grey50", linetype = "dashed") +
-  ggdist::stat_pointinterval(.width = c(0.5, 0.9), position = position_dodge(width = 0.6), na.rm = TRUE) +
+  halfeye("Delay (ms)", adjust = 3) +
+  halfeye("Dimension (m)", density = "histogram", breaks = ggdist::breaks_fixed(width = 1), align = ggdist::align_center()) +
+  halfeye(parameters[[3]]) +
   facet_grid(Parameter ~ task, scales = "free_y", switch = "y") +
-  scale_x_continuous(breaks = lengths) +
-  labs(x = "Window length (s)", y = NULL, color = "Reference") +
-  scale_color_material_d() +
+  labs(x = "Window length (s)", y = NULL, color = "Reference", fill = "Reference") +
+  scale_color_material_d(aesthetics = c("color", "fill")) +
   theme_modern() +
   theme(strip.placement = "outside")
 ```
 
-The optimal delay does not depend on the window length: about 30 ms with the average and mastoid references, and 20–28 ms with the CSD. Its spread across channels does not shrink with longer windows (it grows with the eyes open), so the differences between channels and participants are not due to the shortness of the epochs. The plateau starts at *m* = 4 in most channels in 2-s windows (`r round(100 * mean(embedding$Dimension_Plateau_2s == 4, na.rm = TRUE))`%), at 4 or 5 in 4-s windows, and at *m* = 5 from 6 s on (`r round(100 * min(map_dbl(c(6, 8, 10), \(L) mean(embedding[[paste0("Dimension_Plateau_", L, "s")]] == 5, na.rm = TRUE))))`–`r round(100 * max(map_dbl(c(6, 8, 10), \(L) mean(embedding[[paste0("Dimension_Plateau_", L, "s")]] == 5, na.rm = TRUE))))`% of channels). NeuroKit2's criterion gives one less (*m* = 3 in 2-s windows, *m* = 4 from 6 s on). The dimension should therefore be chosen for the length of the segments the complexity indices will be computed on: *m* = 4 for 2-s segments, *m* = 5 for segments of 6 s or more.
+The optimal delay does not depend on the window length: 30–32 ms with the average and mastoid references, and 20–28 ms with the CSD (20 ms with the eyes open). Its spread across channels does not shrink with longer windows (the 90% interval even widens a little, most with the eyes open), so the differences between channels and participants are not due to the shortness of the epochs. The plateau starts at *m* = 4 in most channels in 2-s windows (`r round(100 * mean(embedding$Dimension_Plateau_2s == 4, na.rm = TRUE))`%), at 4 or 5 in 4-s windows, and at *m* = 5 from 6 s on (`r round(100 * min(map_dbl(c(6, 8, 10), \(L) mean(embedding[[paste0("Dimension_Plateau_", L, "s")]] == 5, na.rm = TRUE))))`–`r round(100 * max(map_dbl(c(6, 8, 10), \(L) mean(embedding[[paste0("Dimension_Plateau_", L, "s")]] == 5, na.rm = TRUE))))`% of channels). NeuroKit2's criterion gives one less (*m* = 3 in 2-s windows, *m* = 4 from 6 s on). The dimension should therefore be chosen for the length of the windows the complexity indices will be computed on: *m* = 4 for 2-s windows, *m* = 5 for windows of 6 s or more.
 
-The optimal tolerance decreases with the length: with *m* = 5, from 0.84 SD in 2-s windows to 0.64 SD in 10-s windows (medians of the channels), in all conditions and references. It also increases with the dimension: with *m* = 4 (not shown), it is 0.66 SD in 2-s windows and 0.48 SD in 10-s windows. NeuroKit2's heuristic follows the same trends, but is 0.1–0.2 SD lower for these signals. Like the dimension, the tolerance must therefore match the segment length, and the dimension. With the dimension matched to the length, the optimal tolerance varies less: 0.66 SD with *m* = 4 in 2-s windows, and 0.64–0.70 SD with *m* = 5 from 6 s on.
+The optimal tolerance decreases with the length: with *m* = 5, from `r sprintf("%.2f", tol(5, 2))` SD in 2-s windows to `r sprintf("%.2f", tol(5, 10))` SD in 10-s windows (medians of the channels), in all conditions and references. It also increases with the dimension: with *m* = 4 (not shown), it is `r sprintf("%.2f", tol(4, 2))` SD in 2-s windows and `r sprintf("%.2f", tol(4, 10))` SD in 10-s windows. NeuroKit2's heuristic follows the same trends, but is `r sprintf("%.2f", min(tol_length$r - tol_length$heuristic))`–`r sprintf("%.2f", max(tol_length$r - tol_length$heuristic))` SD lower for these signals. Like the dimension, the tolerance must therefore match the window length, and the dimension. With the dimension matched to the length, the optimal tolerance varies less: `r sprintf("%.2f", tol(4, 2))` SD with *m* = 4 in 2-s windows, and `r sprintf("%.2f", tol_long[1])`–`r sprintf("%.2f", tol_long[2])` SD with *m* = 5 from 6 s on. The tolerances of the [indices by length](#length-indices) are those of the first 10 participants (`r paste(sprintf("%.2f", unlist(params$by_length$tolerances[[as.character(m_chosen)]])), collapse = ", ")` SD with *m* = `r m_chosen`), within `r sprintf("%.2f", max(abs(tol_length$r - tol_length$used)))` SD of these.
 
-#### Indices {#length-indices}
+### Indices {#length-indices}
 
-The complexity indices will be computed in segments of each recording, then averaged across segments. Short segments give more segments, but some indices are biased or noisy when computed on few points. Long segments are fewer, and less stationary. To choose their length, a few indices are computed in the segments of each length. The value of a channel is the median across its segments, and the channels are then averaged (one value per recording and reference).
+The complexity indices will be computed in windows of each recording, then averaged across windows. Short windows are more numerous, but some indices are biased or noisy when computed on few points. Long windows are fewer, and less stationary. To choose their length, a few indices are computed in the windows of each length. The value of a channel is the median across its windows, and the channels are then averaged (one value per recording and reference).
 
-The indices are a few of each family. Six use the time-delay embedding, with the chosen delay (`r params$embedding$dimension_delay * ms` ms) and a dimension *m* of `r paste(unlist(params$by_length$dimensions), collapse = " and ")` (the floor of the false-neighbour curves in 2-s and in longer windows): sample entropy (SampEn) and approximate entropy (ApEn), with the optimal tolerance of each length and dimension (see [Parameters](#length-parameters); with *m* = 4, from `r first(params$by_length$tolerances[["4"]])` SD in 2-s segments to `r last(params$by_length$tolerances[["4"]])` SD in 10-s segments, and with *m* = 5, from `r first(params$by_length$tolerances[["5"]])` to `r last(params$by_length$tolerances[["5"]])` SD) and, for comparison, the usual `r params$by_length$usual_tolerance` SD, permutation entropy (PermEn), singular value decomposition entropy (SVDEn), Fisher information (FI), and the correlation dimension (CD). The others do not: Higuchi's (HFD, *k*~max~ = `r params$complexity$higuchi_kmax`), Katz's (KFD) and Petrosian's (PFD) fractal dimensions, the exponent of the detrended fluctuation analysis (DFA, with scales of `r paste(unlist(params$complexity$dfa_scales) * ms, collapse = "–")` ms, which all lengths allow), Lempel-Ziv complexity (LZC), and Hjorth's complexity.
+The indices are a few of each family. Six use the time-delay embedding, with the chosen delay (`r params$embedding$dimension_delay * ms` ms) and a dimension *m* of `r paste(unlist(params$by_length$dimensions), collapse = " and ")` (where the false-neighbour curves levelled off in 2-s and in longer windows in the pilot): sample entropy (SampEn) and approximate entropy (ApEn), with the optimal tolerance of each length and dimension in the pilot (see [Parameters](#length-parameters); with *m* = 4, from `r first(params$by_length$tolerances[["4"]])` SD in 2-s windows to `r last(params$by_length$tolerances[["4"]])` SD in 10-s windows, and with *m* = 5, from `r first(params$by_length$tolerances[["5"]])` to `r last(params$by_length$tolerances[["5"]])` SD) and, for comparison, the usual `r params$by_length$usual_tolerance` SD, permutation entropy (PermEn), singular value decomposition entropy (SVDEn), Fisher information (FI), and the correlation dimension (CD). The others do not: Higuchi's (HFD, *k*~max~ = `r params$complexity$higuchi_kmax`), Katz's (KFD) and Petrosian's (PFD) fractal dimensions, the exponent of the detrended fluctuation analysis (DFA, with scales of `r paste(unlist(params$complexity$dfa_scales) * ms, collapse = "–")` ms, which all lengths allow), Lempel-Ziv complexity (LZC), and Hjorth's complexity.
 
 ```{r}
-seg_lengths <- lengths
-longest <- max(seg_lengths)
+longest <- max(lengths)
 index_order <- c("SampEn", "ApEn", "PermEn", "SVDEn", "FI", "CD", "HFD", "KFD", "PFD", "DFA", "LZC", "Hjorth")
 
 # "SampEn_m5" -> "SampEn (m = 5)", in the order above
@@ -518,16 +556,16 @@ pivot_lengths <- function(data) {
   pivot_longer(data, starts_with("Length_"), names_to = c("Index", "length"), names_pattern = "Length_(.*)_(\\d+)s", names_transform = list(length = as.integer))
 }
 
-# One value per recording, reference, index and length: mean of the channels' medians across segments
-segments <- embedding |>
+# One value per recording, reference, index and length: mean of the channels' medians across windows
+windows <- embedding |>
   select(participant_id, task, acquisition, reference, channel, starts_with("Length_")) |>
   pivot_lengths() |>
   summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Index, length)) |>
   mutate(Index = label_index(Index))
 
-# The values of each segment (indexed by its first epoch), for the split-half reliability. LengthR02_
+# The values of each window (indexed by its first epoch), for the split-half reliability. LengthR02_
 # columns are sample and approximate entropy with the usual tolerance, for comparison
-segment_values <- readr::read_csv(
+window_values <- readr::read_csv(
   "../data/features/ds005385/features_epochs.csv.gz",
   col_select = c(participant_id, task, acquisition, reference, channel, epoch, starts_with("Length")),
   show_col_types = FALSE
@@ -536,13 +574,13 @@ segment_values <- readr::read_csv(
   mutate(reference = factor(reference, levels = names(references), labels = references))
 ```
 
-Some indices are undefined in some segments (e.g., sample entropy when no pair of vectors matches). These segments are left out of the median. The table shows the proportion of undefined segments (all channels, references and recordings), for the indices that have any, with the optimal and with the usual tolerance.
+Some indices are undefined in some windows (e.g., sample entropy when no pair of vectors matches). These windows are left out of the median. The table shows the proportion of undefined windows (all channels, references and recordings), for the indices that have any, with the optimal and with the usual tolerance.
 
 ```{r}
-seg_lengths |>
+lengths |>
   map(\(length) {
-    segment_values |>
-      filter(!is.na(.data[[paste0("Length_KFD_", length, "s")]])) |> # Rows that start a segment of this length
+    window_values |>
+      filter(!is.na(.data[[paste0("Length_KFD_", length, "s")]])) |> # Rows that start a window of this length
       summarise(across(ends_with(paste0("_", length, "s")), \(x) mean(is.na(x)))) |>
       pivot_longer(everything(), names_to = c("Tolerance", "Index", "length"), names_pattern = "Length(R02)?_(.*)_(\\d+)s", names_transform = list(length = as.integer))
   }) |>
@@ -554,17 +592,17 @@ seg_lengths |>
   pivot_wider(names_from = length, values_from = value, names_glue = "{length} s")
 ```
 
-##### Level
+#### Level
 
-How the value of each index changes with the length of the segments (average reference). The points are the medians across recordings, and the ribbons their interquartile range. A change matters little for the structure of the indices if it is the same for all recordings, which the convergence shows (@fig-indices-convergence).
+How the value of each index changes with the length of the windows (average reference). The points are the medians across recordings, and the ribbons their interquartile range. A change matters little for the structure of the indices if it is the same for all recordings, which the convergence shows (@fig-indices-convergence).
 
 ```{r}
 #| label: fig-indices-level
-#| fig-cap: "Value of the complexity indices by segment length"
+#| fig-cap: "Value of the complexity indices by window length"
 #| fig-width: 12
 #| fig-height: 7
 
-segments |>
+windows |>
   filter(reference == "Average") |>
   summarise(Median = median(value, na.rm = TRUE), CI_low = quantile(value, 0.25, na.rm = TRUE), CI_high = quantile(value, 0.75, na.rm = TRUE), .by = c(task, Index, length)) |>
   ggplot(aes(x = length, y = Median, color = task, fill = task)) +
@@ -572,27 +610,27 @@ segments |>
   geom_line() +
   geom_point() +
   facet_wrap(~Index, scales = "free_y", ncol = 6) +
-  scale_x_continuous(breaks = seg_lengths) +
-  labs(x = "Segment length (s)", y = NULL, color = "Condition", fill = "Condition") +
+  scale_x_continuous(breaks = lengths) +
+  labs(x = "Window length (s)", y = NULL, color = "Condition", fill = "Condition") +
   scale_color_material_d() +
   scale_fill_material_d() +
   theme_modern() +
   theme(legend.position = "bottom")
 ```
 
-##### Convergence
+#### Convergence
 
-Whether the recordings keep the same order as with the longest segments (`r longest` s): the rank correlation (Spearman's ρ) across participants between each length and the longest, averaged across conditions and recordings (before and after the battery; 10 participants each).
+Whether the recordings keep the same order as with the longest windows (`r longest` s): the rank correlation (Spearman's ρ) across participants between each length and the longest, averaged across conditions and recordings (before and after the battery; `r n_distinct(df$participant_id)` participants each).
 
 ```{r}
 #| label: fig-indices-convergence
-#| fig-cap: "Convergence of the complexity indices with the values in 10-s segments"
+#| fig-cap: "Convergence of the complexity indices with the values in 10-s windows"
 #| fig-width: 12
 #| fig-height: 7
 
-segments |>
+windows |>
   left_join(
-    segments |> filter(length == longest) |> select(-length, value_longest = value),
+    windows |> filter(length == longest) |> select(-length, value_longest = value),
     by = c("participant_id", "task", "acquisition", "reference", "Index")
   ) |>
   filter(length < longest) |>
@@ -602,26 +640,27 @@ segments |>
   geom_line() +
   geom_point() +
   facet_wrap(~Index, ncol = 6) +
-  scale_x_continuous(breaks = seg_lengths, limits = range(seg_lengths)) +
-  labs(x = "Segment length (s)", y = paste0("Correlation with ", longest, "-s segments (ρ)"), color = "Reference") +
+  scale_x_continuous(breaks = lengths, limits = range(lengths)) +
+  labs(x = "Window length (s)", y = paste0("Correlation with ", longest, "-s windows (ρ)"), color = "Reference") +
   scale_color_material_d() +
   theme_modern() +
   theme(legend.position = "bottom")
 ```
 
-##### Reliability
+#### Reliability
 
 How consistently each length orders the participants, in two ways: between the first and second halves of each recording (split-half, corrected to the whole recording with the Spearman–Brown formula), and between the recordings before and after the battery, about 2 h apart (test–retest). Both are rank correlations across participants, averaged across conditions (and recordings, for the split-half).
 
 ```{r}
 #| label: fig-indices-reliability
-#| fig-cap: "Reliability of the complexity indices by segment length"
+#| fig-cap: "Reliability of the complexity indices by window length"
 #| fig-width: 12
 #| fig-height: 7
 
 n_epochs <- params$max_duration / params$epoch_duration
+ci_08 <- tanh(atanh(0.8) + c(-1.96, 1.96) / sqrt(n_distinct(df$participant_id) - 3)) # 95% CI of a correlation of 0.8 (Fisher's z)
 
-split_half <- segment_values |>
+split_half <- window_values |>
   mutate(Half = if_else(epoch < n_epochs / 2, "first", "second")) |>
   summarise(across(starts_with("Length_"), \(x) median(x, na.rm = TRUE)), .by = c(participant_id, task, acquisition, reference, channel, Half)) |>
   pivot_lengths() |>
@@ -632,7 +671,7 @@ split_half <- segment_values |>
   summarise(r = mean(r, na.rm = TRUE), .by = c(reference, Index, length)) |>
   mutate(Index = label_index(Index), Type = "Split-half")
 
-test_retest <- segments |>
+test_retest <- windows |>
   pivot_wider(names_from = acquisition, values_from = value) |>
   summarise(r = cor(pre, post, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, reference, Index, length)) |>
   summarise(r = mean(r, na.rm = TRUE), .by = c(reference, Index, length)) |>
@@ -643,24 +682,24 @@ bind_rows(split_half, test_retest) |>
   geom_line() +
   geom_point() +
   facet_wrap(~Index, ncol = 6) +
-  scale_x_continuous(breaks = seg_lengths) +
-  labs(x = "Segment length (s)", y = "Reliability (ρ)", color = "Reference", linetype = NULL) +
+  scale_x_continuous(breaks = lengths) +
+  labs(x = "Window length (s)", y = "Reliability (ρ)", color = "Reference", linetype = NULL) +
   scale_color_material_d() +
   theme_modern() +
   theme(legend.position = "bottom")
 ```
 
-The segment length mostly shifts the values of the indices, not the order of the participants. Katz's fractal dimension (+17% from 2-s to 10-s segments) increases with the length without levelling off, Petrosian's fractal dimension and Lempel-Ziv complexity decrease, and the others change little or level off by 6–8 s. The change of sample and approximate entropy is not interpreted, since their tolerance is matched to the length and changes with it. With the usual 0.2 SD, sample entropy is undefined in 23% of the 2-s segments with *m* = 5 (none with the optimal tolerance).
+The window length mostly shifts the values of the indices, not the order of the participants. Katz's fractal dimension (+17% from 2-s to 10-s windows) increases with the length without levelling off, Lempel-Ziv complexity and Fisher information decrease (−6% and −7%), Petrosian's fractal dimension decreases slightly, and the others change little or level off by 6–8 s (e.g., the correlation dimension with *m* = 5, +6%). The change of sample and approximate entropy is not interpreted, since their tolerance is matched to the length and changes with it. With the usual 0.2 SD, sample entropy is undefined in 27% of the 2-s windows with *m* = 5 (none with the optimal tolerance).
 
-Yet most indices order the participants as the 10-s segments do from 2 s on (ρ ≥ 0.94). The exceptions are the correlation dimension (ρ = 0.38–0.72 in 2-s segments, depending on the reference and *m*, and ≥ 0.96 from 8 s on), and, to a lesser extent, sample entropy (0.88–0.89 in 2-s segments, ≥ 0.96 from 6 s on) and permutation entropy with *m* = 5 (0.87 in 2-s segments). With the optimal tolerance, approximate entropy converges from 2 s on (ρ = 0.94), whereas with 0.2 SD it needs 6 s (ρ = 0.75–0.77 in 2-s segments). The reliability barely depends on the length (median across indices: about 0.93 split-half and 0.77–0.80 test–retest at all lengths), since the total amount of data is the same. The exception is the correlation dimension, whose test–retest reliability is 0.1–0.15 lower in long segments than in 2-s ones. With 0.2 SD, approximate entropy has the same drop (from 0.64–0.68 to 0.53–0.57), which the optimal tolerance removes (0.76–0.82 at all lengths).
+Yet most indices order the participants as the 10-s windows do from 2 s on (ρ ≥ 0.97). The exceptions are the correlation dimension (ρ = 0.73–0.86 in 2-s windows, depending on the reference and *m*, 0.88–0.94 at 4 s, 0.95–0.98 at 6 s and ≥ 0.98 from 8 s on), and, to a lesser extent, permutation entropy with *m* = 5 (0.94–0.95 in 2-s windows). With the optimal tolerance, approximate entropy converges from 2 s on (ρ ≥ 0.97), whereas with 0.2 SD it needs 4–6 s (ρ = 0.73–0.93 in 2-s windows, 0.94–0.97 at 4 s). The reliability barely depends on the length (median across indices: about 0.97 split-half and 0.79–0.85 test–retest at all lengths, depending on the reference), since the total amount of data is the same. The exception is the correlation dimension, which is less reliable in long windows (test–retest: 0.77–0.85 in 2-s windows, 0.70–0.80 in 10-s windows; split-half: 0.96–0.97 and 0.91–0.95). With 0.2 SD and *m* = 5, approximate entropy, which is close to 0 in short windows, is less reliable in 2-s windows (test–retest 0.61–0.82, against 0.76–0.84 from 4 s on), while with the optimal tolerance its reliability does not depend on the length (0.79–0.87).
 
-::: {.callout-note title="Chosen segment length"}
-The complexity indices are computed in segments of `r params$complexity$segment_length` s, with *m* = `r params$complexity$dimension`, the delay of `r params$embedding$dimension_delay * ms` ms and a tolerance of `r params$complexity$tolerance` SD:
+::: {.callout-note title="Chosen window length"}
+The complexity indices are computed in windows of `r params$complexity$window_length` s, with *m* = `r params$complexity$dimension`, the delay of `r params$embedding$dimension_delay * ms` ms and a tolerance of `r params$complexity$tolerance` SD:
 
-- The correlation dimension needs segments of 8 s to order the participants as longer segments do (ρ ≥ 0.96, against 0.88–0.93 at 6 s). In shorter segments, it is more stable across recordings, but it ranks the participants differently. With a tolerance matched to the length, the entropies no longer need long segments. The length is therefore conditional on the correlation dimension (or other indices that need many points): without it, segments of 2–4 s with *m* = 4 would do, and give more segments. It will be revisited with more participants and more indices.
-- From 6 s on, the plateau of the false-neighbour curves starts at *m* = 5, and the optimal tolerance for it changes little (0.64–0.70 SD; see [Parameters](#length-parameters)).
-- The reliability of the other indices does not drop, and a 3-min recording still gives 15–22 segments to average.
-- Longer segments are fewer (11–18 at 10 s) and less stationary. The convergence, measured against 10-s segments, cannot assess them.
+- The correlation dimension needs windows of 6–8 s to order the participants as longer windows do (ρ ≥ 0.98 at 8 s and 0.95–0.98 at 6 s, against 0.88–0.94 at 4 s). In shorter windows, it is more stable across recordings, but it ranks the participants differently. With a tolerance matched to the length, the entropies no longer need long windows. The length is therefore conditional on the correlation dimension (or other indices that need many points): without it, windows of 2–4 s with *m* = 4 would do, and give more windows. It will be revisited with more participants and more indices.
+- From 6 s on, the plateau of the false-neighbour curves starts at *m* = 5, and the optimal tolerance for it changes little (`r sprintf("%.2f", tol_long[1])`–`r sprintf("%.2f", tol_long[2])` SD).
+- The reliability of the other indices does not drop, and a 3-min recording still gives 10–22 windows to average (median 21).
+- Longer windows are fewer (8–18 at 10 s, median 17) and less stationary. The convergence, measured against 10-s windows, cannot assess them.
 
-The values depend on the length, so it must be the same for all signals and reported with them. With 10 participants, the correlations are imprecise (the 95% CI of a ρ of 0.8 is about 0.3–0.95), so this choice should be checked on a larger sample.
+The values depend on the length, so it must be the same for all signals and reported with them. With `r n_distinct(df$participant_id)` participants, the correlations are still imprecise (the 95% CI of a ρ of 0.8 is about `r sprintf("%.2f–%.2f", ci_08[1], ci_08[2])`), so this choice should be checked on the full sample.
 :::

@@ -28,7 +28,7 @@ digraph workflow {
     ica [label=<<b>Ocular artefacts (ICA)</b><br/><font point-size="9" color="#555555">20 components; removed if |r| &gt; 0.5 with Fp1, Fp2 or F8 − F7</font>>,
          tooltip="There are no EOG channels. Frontopolar channels (Fp1, Fp2) capture blinks, and a bipolar F8 − F7 channel captures horizontal eye movements."];
     epochs [label=<<b>Epochs and autoreject</b><br/><font point-size="9" color="#555555">2 s; bad channels interpolated, or the epoch<br/>rejected if too many (thresholds per channel)</font>>,
-            tooltip="Autoreject (Jas et al., 2017) learns a peak-to-peak threshold for each channel by cross-validation, so that it adapts to the amplitude of each recording and channel. The proportion of interpolated channels is saved in qc.csv, since interpolated signals are smoother than the original ones, and which channel was interpolated in which epoch is kept for the signal-quality features. The epochs are kept in the order of the recording, so that segments of consecutive clean epochs can be formed."];
+            tooltip="Autoreject (Jas et al., 2017) learns a peak-to-peak threshold for each channel by cross-validation, so that it adapts to the amplitude of each recording and channel. The proportion of interpolated channels is saved in qc.csv, since interpolated signals are smoother than the original ones, and which channel was interpolated in which epoch is kept for the signal-quality features. The epochs are kept in the order of the recording, so that windows of consecutive clean epochs can be formed."];
     excluded [color="#999999", fontcolor="#666666",
               label=<<b>Full recording excluded</b><br/><font point-size="9" color="#777777">if &gt; 50% of epochs rejected</font>>,
               tooltip="Excluded recordings are flagged in qc.csv."];
@@ -58,18 +58,18 @@ digraph workflow {
                  label=<<b>Signal quality</b><br/><font point-size="9" color="#555555">Interpolated epochs, kurtosis,<br/>amplitude variability;<br/>rejected epochs</font>>,
                  tooltip="Features Quality_*, to test whether complexity indices or their clusters track noise rather than brain activity: the proportion of kept epochs in which the channel was interpolated (by autoreject, or as a bad channel), the kurtosis of the signal (transients; median across epochs), the SD across epochs of its log amplitude (bursts and drifts), and the proportion of rejected epochs of the recording."];
         embfeatures [color="#009E73",
-                     label=<<b>Embedding features</b><br/><font point-size="9" color="#555555">In 8-s segments (28 ms, m = 5):<br/>delay, false-neighbour slope<br/>and floor; tolerance at max<br/>ApEn (3 segments), max ApEn</font>>,
-                     tooltip="Features Embedding_*. The delay, dimension and tolerance are fixed for the population, but how each signal relates to them may itself be a feature. In each 8-s segment of consecutive clean epochs (standardized), with the fixed delay (28 ms) and dimension (m = 5): the optimal delay (first minimum of the mutual information), the steepest slope of the false-neighbour curve (log10 proportion per dimension) and the proportion left at m = 5, and, in 3 evenly spaced segments only (slow), the tolerance at which approximate entropy is maximal (0.02–1.2 SD) and that maximum. Medians across segments. The curves the delay and the tolerance are chosen from (mutual information for delays of 4–200 ms, averaged across segments; approximate entropy against the tolerance) are also saved."];
+                     label=<<b>Embedding features</b><br/><font point-size="9" color="#555555">In 8-s windows (28 ms, m = 5):<br/>delay, false-neighbour slope<br/>and floor, tolerance</font>>,
+                     tooltip="Features Embedding_*. The delay, dimension and tolerance are fixed for the population, but how each signal relates to them may itself be a feature. In each 8-s window of consecutive clean epochs (standardized), with the fixed delay (28 ms) and dimension (m = 5): the optimal delay (first minimum of the mutual information), the steepest slope of the false-neighbour curve (log10 proportion per dimension), the proportion left at m = 5, and the tolerance at which approximate entropy is maximal (19 values of 0.08–1.12 SD, 0.04 SD apart in 0.44–0.88 SD, refined with a parabola) with that maximum. Medians across windows. The curves the parameters are chosen from are also saved: mutual information for delays of 4–200 ms (averaged across windows), false neighbours for m = 1–10 and approximate entropy against the tolerance (medians across windows)."];
         complexity [style="rounded,filled,dashed", color="#999999", fontcolor="#777777",
-                    label=<<b>Complexity indices</b><br/><font point-size="9" color="#999999">Entropy, fractal dimensions,<br/>information measures, in 8-s<br/>segments (28 ms, m = 5; planned)</font>>,
-                    tooltip="Planned. They will be computed in non-overlapping 8-s segments of consecutive clean epochs, with a delay (28 ms) and dimension (m = 5) fixed for the population, chosen from the analysis of the complexity parameters."];
+                    label=<<b>Complexity indices</b><br/><font point-size="9" color="#999999">Entropy, fractal dimensions,<br/>information measures, in 8-s<br/>windows (28 ms, m = 5; planned)</font>>,
+                    tooltip="Planned. They will be computed in non-overlapping 8-s windows of consecutive clean epochs, with a delay (28 ms), dimension (m = 5) and tolerance (0.66 SD) fixed for the population, chosen from the analysis of the complexity parameters. For now, the analysis of the structure uses the 12 indices by length in the 8-s windows with m = 5 (19 channels), named by type (Entropy_*, Information_*, Fractal_*, Complexity_*)."];
 
         windows [color="#D55E00",
-                 label=<<b>Parameters by length</b><br/><font point-size="9" color="#555555">Delay, FNN dimension and<br/>tolerance (m = 4, 5) in windows<br/>of 2–10 s (≤ 3 per length;<br/>10–20 channels only)</font>>,
-                 tooltip="How the parameter estimates depend on the length of the signal, at the same lengths as the indices (2, 4, 6, 8 and 10 s), since the parameters of an index must match the length it is computed on. The windows are some of the segments of the indices (consecutive clean epochs, standardized). Up to 3 evenly spaced windows of each length are used, and the median across them is saved. The delay is the first minimum of the mutual information (Fraser and Swinney, 1986); the dimension uses the false nearest neighbours (Kennel et al., 1992; curves for m = 1–10, with the fixed delay of 28 ms), and the tolerance (maximum of approximate entropy, 0.02–1.2 SD) the fixed delay and m = 4 and 5. The 8-s windows are where the dimension is chosen. Only the 19 channels of the 10–20 system, since this is slow."];
-        segments [color="#D55E00",
-                  label=<<b>Indices by length</b><br/><font point-size="9" color="#555555">12 complexity indices in<br/>segments of 2–10 s (m = 4, 5;<br/>10–20 channels only)</font>>,
-                  tooltip="To choose the length of the segments the complexity indices will be computed on. Non-overlapping segments of 2, 4, 6, 8 and 10 s of consecutive clean epochs cover the recording, so that only their length differs. Each segment is standardized. Entropy (sample, approximate, permutation, SVD), Fisher information and correlation dimension use the fixed delay (28 ms) and m = 4 and 5; Higuchi, Katz and Petrosian fractal dimensions, DFA, Lempel-Ziv and Hjorth complexity do not. The values of each segment are saved, and their median across segments. Only the 19 channels of the 10–20 system, since this is slow."];
+                 label=<<b>Parameters by length</b><br/><font point-size="9" color="#555555">Delay, FNN dimension and<br/>tolerance (m = 4, 5) in windows<br/>of 2–10 s (10–20<br/>channels only)</font>>,
+                 tooltip="How the parameter estimates depend on the length of the signal, at the same lengths as the indices (2, 4, 6, 8 and 10 s), since the parameters of an index must match the length it is computed on. The windows are those of the indices (all the non-overlapping windows of consecutive clean epochs, standardized), and the median across them is saved. The delay is the first minimum of the mutual information (Fraser and Swinney, 1986); the dimension uses the false nearest neighbours (Kennel et al., 1992; curves for m = 1–10, with the fixed delay of 28 ms), and the tolerance (maximum of approximate entropy, 19 values of 0.08–1.12 SD, 0.04 SD apart in 0.44–0.88 SD, refined with a parabola) the fixed delay and m = 4 and 5. The 8-s windows are where the dimension is chosen. Only the 19 channels of the 10–20 system, since this is slow."];
+        lengths [color="#D55E00",
+                  label=<<b>Indices by length</b><br/><font point-size="9" color="#555555">12 complexity indices in<br/>windows of 2–10 s (m = 4, 5;<br/>10–20 channels only)</font>>,
+                  tooltip="To choose the length of the windows the complexity indices will be computed on. Non-overlapping windows of 2, 4, 6, 8 and 10 s of consecutive clean epochs cover the recording, so that only their length differs. Each window is standardized. Entropy (sample, approximate, permutation, SVD), Fisher information and correlation dimension use the fixed delay (28 ms) and m = 4 and 5; Higuchi, Katz and Petrosian fractal dimensions, DFA, Lempel-Ziv and Hjorth complexity do not. The values of each window are saved, and their median across windows. Only the 19 channels of the 10–20 system, since this is slow."];
       }
     }
   }
@@ -93,8 +93,8 @@ digraph workflow {
     ega [style="rounded,filled,dashed", color="#999999", fontcolor="#777777",
          label=<<b>Exploratory Graph Analysis</b><br/><font point-size="9" color="#999999">Dimensions, clusters,<br/>robustness (planned)</font>>,
          tooltip="Planned. How many dimensions underlie the indices, which indices cluster together, and how robust this structure is across datasets, conditions, scalp locations and references."];
-    embedding [label=<<b>Complexity parameters</b><br/><font point-size="9" color="#555555">Curves the delay, dimension and<br/>tolerance are chosen from (mutual<br/>information, false neighbours,<br/>approximate entropy), within and<br/>between participants; signal length<br/>(parameters; indices: level,<br/>convergence, reliability)</font>>,
-               href="1_parameters.html#complexity-parameters", tooltip="Can the delay and dimension be fixed for the population, or should they be set per participant or channel? How do they depend on the length of the signal? Which segment length gives stable and reliable complexity indices? Which tolerance, for the chosen segment length and dimension? Both recordings (before and after the battery) are used. Click to go to the section."];
+    embedding [label=<<b>Complexity parameters</b><br/><font point-size="9" color="#555555">Curves the delay, dimension and<br/>tolerance are chosen from, within<br/>and between participants; window<br/>length (parameters; indices: level,<br/>convergence, reliability)</font>>,
+               href="1_parameters.html#delay", tooltip="Can the delay be fixed for the population, or should it be set per participant or channel? How do they depend on the window length, and which window length gives stable and reliable complexity indices? Both recordings (before and after the battery) are used. Click to go to the section."];
   }
 
   data -> load -> filter -> bads -> ica -> epochs -> reref;
@@ -104,9 +104,9 @@ digraph workflow {
   reref -> complexity;
   psd -> {bandpower fooof};
   reref -> windows;
-  reref -> segments;
+  reref -> lengths;
   reref -> embfeatures;
-  {bandpower fooof quality windows segments embfeatures} -> outputs;
+  {bandpower fooof quality windows lengths embfeatures} -> outputs;
   complexity -> outputs [style=dashed, color="#999999"];
   outputs -> qc -> {averaging embedding};
   averaging -> correlation;
@@ -114,7 +114,7 @@ digraph workflow {
 
   // Excluded recordings branch off to the side; the branches of each channel are aligned
   {rank=same; epochs; excluded}
-  {rank=same; psd; quality; complexity; segments}
+  {rank=same; psd; quality; complexity; lengths}
   {rank=same; bandpower; fooof}
   {rank=same; windows; embfeatures}
 }

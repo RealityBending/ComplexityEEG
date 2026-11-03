@@ -36,18 +36,34 @@ The features are computed for each channel by [`make_features.py`](make_features
 - Band power: absolute and relative power in each frequency band
 - Spectral parameters (FOOOF): aperiodic (1/f) offset and exponent, and the frequency, power and bandwidth of the alpha peak
 - Signal quality: the proportion of epochs in which the channel was interpolated (by autoreject, or as a bad channel), the kurtosis and the amplitude variability of the signal, and the proportion of rejected epochs of the recording. An index or a cluster that correlates with them captures, or is sensitive to, noise rather than brain activity.
-- Embedding features: in the segments of the complexity indices, with the delay and dimension fixed for the population, how each signal relates to them: its optimal delay, the steepest slope of its false-neighbour curve and the proportion of false neighbours left at the fixed dimension, and the tolerance at which approximate entropy is maximal, with that maximum (see the [first report](1_parameters.html#tolerance))
+- Embedding features: in the windows of the complexity indices, with the delay and dimension fixed for the population, how each signal relates to them: its optimal delay, the steepest slope of its false-neighbour curve, the proportion of false neighbours left at the fixed dimension, and the tolerance at which approximate entropy is maximal, with that maximum (see the [first report](1_parameters.html#delay)).
+- Complexity indices, named by type: entropy (sample, approximate, permutation and SVD entropy), information (Fisher information), fractal (correlation dimension, Higuchi's, Katz's and Petrosian's fractal dimensions, DFA) and complexity (Lempel-Ziv and Hjorth's complexity). For now, they are the 12 indices of the [analysis of the window length](1_parameters.html#length-indices), in its windows of the chosen length and with the chosen dimension, so that they need not be computed again. They are only computed in the 19 channels of the 10–20 system, and will be joined by the other indices.
 
 The quality control of the preprocessing and the choice of the parameters of the complexity indices are in the [first report](1_parameters.html).
 
-This pilot uses 10 participants from the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
-
 ```{r}
 df <- read.csv("../data/features/ds005385/features.csv")
+params <- jsonlite::read_json("../data/features/ds005385/params.json")
 
 min_r2 <- 0.8 # Spectral parameters of channels with a poorer fit are treated as missing
 references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
+
+# Complexity indices: those of the analysis by length (Length_<index>[_m<m>]_<length>s) in the
+# windows of the chosen length and with the chosen dimension, renamed <type>_<index>
+index_types <- c(
+  SampEn = "Entropy", ApEn = "Entropy", PermEn = "Entropy", SVDEn = "Entropy",
+  FI = "Information",
+  CD = "Fractal", HFD = "Fractal", KFD = "Fractal", PFD = "Fractal", DFA = "Fractal",
+  LZC = "Complexity", Hjorth = "Complexity"
+)
+chosen <- paste0("^Length_(", paste(names(index_types), collapse = "|"), ")(_m", params$complexity$dimension, ")?_", params$complexity$window_length, "s$")
+df <- rename_with(df, \(x) {
+  index <- str_match(x, chosen)[, 2]
+  paste0(index_types[index], "_", index)
+}, matches(chosen))
 ```
+
+This analysis uses the first `r n_distinct(df$participant_id)` participants of the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
 
 ### Channel averaging
 
@@ -56,12 +72,13 @@ The features are averaged across channels, giving one row per participant, condi
 - Only channels present for all references are used (the mastoid channels are dropped with the mastoid reference).
 - Spectral parameters from poorly fitted channels are left out of the average.
 - The alpha peak frequency and bandwidth of channels without an alpha peak are also left out.
+- The complexity indices are only computed in the 19 channels of the 10–20 system (for now), so they are averaged across these.
 - Only the recordings made before the cognitive battery (`pre`) are used, so that each participant appears once per condition.
 
 ```{r}
 identifiers <- c("participant_id", "session", "task", "acquisition", "run", "reference", "channel")
 features <- setdiff(names(df), identifiers)
-features <- features[!str_detect(features, "^(QC|Delay|Dimension|Tolerance|Length|LengthR02)_")] # Fit diagnostics, embedding parameters and indices by length
+features <- features[!str_detect(features, "^(QC|Length|LengthR02|Delay|Dimension|Tolerance)_")] # Fit diagnostics, the other indices by length, and the parameter estimates
 families <- str_remove(features, "_.*")
 features <- features[order(match(families, unique(families)))] # Group features by family
 specparam <- features[str_detect(features, "^Freqspec_")]
@@ -84,16 +101,14 @@ data |>
 
 Note that relative powers sum to 1 across bands. They are therefore linearly dependent, which will matter for EGA. With the CSD, absolute power is in (µV/m²)² rather than µV², which does not affect the correlations.
 
-The features are sorted by hierarchical clustering, so that correlated features are next to each other. The order is that of the first matrix (eyes closed, average reference), and is used for all tabs so that they can be compared at a glance.
+The features are sorted by hierarchical clustering of their absolute correlations (distance 1 − |*r*|), so that strongly related features are next to each other, whether the correlation is positive or negative. The sign depends on the direction in which each feature is scored (e.g., an index of irregularity and one of regularity can measure the same thing), not on how closely they are related, so it should not separate them; the colours still show it. The order is that of the first matrix (eyes closed, average reference), and is used for all tabs so that they can be compared at a glance.
 
 ```{r}
-feature_order <- data |>
+r <- data |>
   filter(task == "EyesClosed", reference == "average") |>
   select(all_of(features)) |>
-  correlation() |>
-  summary(redundant = TRUE) |>
-  cor_sort() |>
-  pull(Parameter)
+  cor(use = "pairwise.complete.obs") # Pearson, as correlation()
+feature_order <- rownames(r)[hclust(as.dist(1 - abs(r)))$order]
 
 plot_correlations <- function(data, condition, ref) {
   data |>

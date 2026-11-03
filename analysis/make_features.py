@@ -80,22 +80,23 @@ PARAMS = {
         "dimension_max": 10,  # false nearest neighbours computed for m = 1 to dimension_max
     },
     "complexity": {  # complexity indices, with the fixed delay
-        "segment_length": 8,  # s, non-overlapping segments of consecutive clean epochs (chosen from complexity_by_length())
-        "dimension": 5,  # floor of the FNN curve in >= 6-s windows
-        "tolerance": 0.66,  # x SD (sample and approximate entropy): the optimum for the segment length and dimension (see by_length)
-        "tolerance_range": [0.02, 1.2, 0.02],  # x SD: start, stop and step of the values tried (maximum of approximate entropy)
-        "tolerance_n_segments": 3,  # evenly spaced segments in which the tolerance is estimated (slow; embedding_features())
+        "window_length": 8,  # s, non-overlapping windows of consecutive clean epochs (chosen from complexity_by_length())
+        "dimension": 5,  # floor of the FNN curve in >= 6-s windows (pilot, embedding_by_length() in 3 windows per length)
+        "tolerance": 0.66,  # x SD (sample and approximate entropy): the optimum for the window length and dimension in the pilot (see by_length)
+        # x SD, values tried (maximum of approximate entropy): 0.04 apart where the optima fell in the pilot (0.48-0.84,
+        # by length and dimension), further apart outside, where the curve only needs its shape. The maximum is refined
+        # between them (apen_maximum()), which gives the medians of a grid of 0.02 steps within 0.01 SD at a third of the cost
+        "tolerance_values": [0.08, 0.2, 0.3, 0.38, 0.44, 0.48, 0.52, 0.56, 0.6, 0.64, 0.68, 0.72, 0.76, 0.8, 0.84, 0.88, 0.94, 1.02, 1.12],
         "cd_radius": 16,  # number of radii (correlation dimension): same values as the default (64) at half the cost
         "higuchi_kmax": 10,  # fixed (NeuroKit2's default optimizes it for each signal)
         "dfa_scales": [10, 50],  # samples, range of the 8 log-spaced scales: fixed, as the default range grows with length
     },
     "by_length": {  # how the parameters (embedding_by_length()) and the indices (complexity_by_length()) depend on length
         "lengths": [2, 4, 6, 8, 10],  # s, of consecutive clean epochs: the same for both, as the parameters must match the length
-        "n_windows": 3,  # evenly spaced windows per length for the parameters (the indices use all segments)
         "channels": ["Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8", "T7", "C3", "Cz", "C4", "T8", "P7", "P3", "Pz", "P4", "P8", "O1", "O2"],  # 10-20 system (slow)
-        "dimensions": [4, 5],  # compared: floor of the FNN curve in 2-s and in >= 6-s windows
+        "dimensions": [4, 5],  # compared: floor of the FNN curve in 2-s and in >= 6-s windows (pilot)
         # x SD, for each dimension and length: the median optimal tolerance of the pilot (maximum of approximate entropy,
-        # embedding_by_length()), since it depends on both. The usual 0.2 SD is also kept, for comparison (LengthR02_)
+        # embedding_by_length() in 3 windows per length), since it depends on both. The usual 0.2 SD is also kept, for comparison (LengthR02_)
         "tolerances": {4: [0.66, 0.58, 0.54, 0.50, 0.48], 5: [0.84, 0.74, 0.70, 0.66, 0.64]},
         "usual_tolerance": 0.2,
     },
@@ -352,18 +353,18 @@ def estimate(function, signal, **kwargs):
         return np.nan, {}
 
 
-# The complexity indices and their parameters are computed in segments of consecutive clean
+# The complexity indices and their parameters are computed in windows of consecutive clean
 # epochs (so that none spans a rejected epoch), each standardized.
-def segment_starts(epochs, length):
-    """First epoch of the non-overlapping segments of `length` seconds that cover the
-    recording, and the number of epochs per segment."""
+def window_starts(epochs, length):
+    """First epoch of the non-overlapping windows of `length` seconds that cover the
+    recording, and the number of epochs per window."""
     n = round(length / PARAMS["epoch_duration"])
     runs = np.split(np.arange(len(epochs)), np.where(np.diff(epochs.selection) != 1)[0] + 1)
     return [run[i] for run in runs for i in range(0, len(run) - n + 1, n)], n
 
 
-def segment(data, start, n):
-    """Signals of the segment of n epochs starting at `start` (epochs end to end), standardized."""
+def window(data, start, n):
+    """Signals of the window of n epochs starting at `start` (epochs end to end), standardized."""
     signals = data[start : start + n].transpose(1, 0, 2).reshape(data.shape[1], -1)
     return (signals - signals.mean(axis=1, keepdims=True)) / signals.std(axis=1, ddof=1, keepdims=True)
 
@@ -399,19 +400,19 @@ def delay_curve(epochs):
     """Curve the delay is chosen from, for each delay (in samples): QC_MI_tau<delay>.
 
     The mutual information between the signal and its delayed version (the delay is its first
-    local minimum, see embedding_features()), in the segments of the complexity indices,
-    averaged across segments like a Welch spectrum. It shows whether the minimum is well
+    local minimum, see embedding_features()), in the windows of the complexity indices,
+    averaged across windows like a Welch spectrum. It shows whether the minimum is well
     defined, which the delay alone cannot. It is a separate function so that it is cached on
-    its own (embedding_features() is slow): about 1 min of CPU per reference.
+    its own: about 1 min of CPU per reference.
     """
     settings = PARAMS["embedding"]
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
-    starts, n = segment_starts(epochs, PARAMS["complexity"]["segment_length"])
+    starts, n = window_starts(epochs, PARAMS["complexity"]["window_length"])
     curves = np.full((len(starts), data.shape[1], settings["delay_max"]), np.nan)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # including the mean of channels without a curve
         for i, start in enumerate(starts):
-            for j, signal in enumerate(segment(data, start, n)):
+            for j, signal in enumerate(window(data, start, n)):
                 try:
                     _, info = nk.complexity_delay(
                         signal, delay_max=settings["delay_max"], method=settings["delay_method"], silent=True
@@ -424,44 +425,83 @@ def delay_curve(epochs):
     return pd.DataFrame(curves, index=pd.Index(epochs.ch_names, name="channel"), columns=columns)
 
 
+def apen_curves(signal, delay, dimensions, r_range):
+    """Approximate entropy for each tolerance in r_range (sorted) and each dimension, as the
+    scores of nk.complexity_tolerance(method="maxApEn") (uncorrected ApEn; the same within
+    1e-12), but 5-10 times faster: NeuroKit2 counts the neighbours of each vector again for
+    each tolerance, whereas here the Chebyshev distances between embedded vectors are computed
+    once (those at m + 1 are those at m and the new coordinate) and the neighbours within all
+    the tolerances are counted at once. Returns {dimension: scores}."""
+    x = np.asarray(signal, dtype=float)
+    k = len(r_range)
+
+    def phi(d):  # Mean log proportion of vectors within each r (inclusive, as KDTree.query_radius)
+        n = len(d)
+        first = np.searchsorted(r_range, d, side="left")  # Index of the smallest r >= each distance
+        counts = np.bincount((first + np.arange(n)[:, None] * (k + 1)).ravel(), minlength=n * (k + 1))
+        return np.mean(np.log(counts.reshape(n, k + 1).cumsum(axis=1)[:, :k] / n), axis=0)
+
+    phis, d = {}, None
+    for m in range(1, max(dimensions) + 2):
+        n = len(x) - (m - 1) * delay
+        coord = x[(m - 1) * delay : (m - 1) * delay + n]
+        new = np.abs(coord[:, None] - coord[None, :])
+        d = new if d is None else np.maximum(d[:n, :n], new)
+        if m in dimensions or m - 1 in dimensions:
+            phis[m] = phi(d)
+    return {m: np.abs(phis[m] - phis[m + 1]) for m in dimensions}
+
+
+def apen_maximum(r_range, scores):
+    """Tolerance at which approximate entropy is maximal, refined between the values tried: the
+    vertex of the parabola through the maximum and its two neighbours (the grid is coarse)."""
+    scores = np.asarray(scores, dtype=float)
+    if not np.isfinite(scores).any():
+        return np.nan
+    i = int(np.nanargmax(scores))
+    if i in (0, len(scores) - 1):
+        return r_range[i]
+    (x0, x1, x2), (y0, y1, y2) = r_range[i - 1 : i + 2], scores[i - 1 : i + 2]
+    a = (x2 * (y1 - y0) + x1 * (y0 - y2) + x0 * (y2 - y1)) / ((x0 - x1) * (x0 - x2) * (x1 - x2))
+    b = (x2**2 * (y0 - y1) + x1**2 * (y2 - y0) + x0**2 * (y1 - y2)) / ((x0 - x1) * (x0 - x2) * (x1 - x2))
+    return -b / (2 * a) if a < 0 else r_range[i]  # A flat top (or a missing neighbour) has no vertex
+
+
 def embedding_by_length(epochs):
     """Optimal delay, dimension and tolerance of the embedding in windows of increasing length.
 
     The estimates depend on the length of the signal: the dimension and the tolerance because,
     with more points, neighbours are closer and finer (noisier) structure is resolved, and the
-    delay at least through its noise. The lengths are those of complexity_by_length(), since the
-    parameters of an index must match the length it is computed on, and the windows come from
-    the same grid as its segments (consecutive clean epochs, so that none spans a rejected
-    epoch). Up to n_windows evenly spaced windows of each length are used, fewer when there are
-    not enough consecutive clean epochs (QC_Windows_<length>s), and each is standardized. For
-    each length, the median across windows of: the optimal delay (in samples), the FNN
-    dimension (with the fixed delay, as for the complexity indices) and its curve
-    (QC_FNN_<length>s_m<m>), and, for each dimension compared, the tolerance at which
-    approximate entropy is maximal (Tolerance_MaxApEn_m<m>_<length>s), that maximum
-    (QC_ApEnMax_m<m>_<length>s) and the curve (QC_ApEn_m<m>_<length>s_r<100 r>, rounded to
-    limit the size of features.csv). This is slow, so only the channels of the 10-20 system are
-    used (about 17 min of CPU per reference, mostly for the tolerance).
+    delay at least through its noise. The lengths and the windows are those of
+    complexity_by_length() (all the non-overlapping windows of consecutive clean epochs, so that
+    none spans a rejected epoch, QC_Windows_<length>s), since the parameters of an index must
+    match the length it is computed on, and each window is standardized. For each length, the
+    median across windows of: the optimal delay (in samples), the FNN dimension (with the fixed
+    delay, as for the complexity indices) and its curve (QC_FNN_<length>s_m<m>), and, for each
+    dimension compared, the tolerance at which approximate entropy is maximal
+    (Tolerance_MaxApEn_m<m>_<length>s, see apen_maximum()), that maximum
+    (QC_ApEnMax_m<m>_<length>s) and the curve (QC_ApEn_m<m>_<length>s_r<100 r>, rounded to limit
+    the size of features.csv). This is slow, so only the channels of the 10-20 system are used
+    (about 15 min of CPU per reference, half of it for the dimension and the delay).
     """
     settings = PARAMS["embedding"]
     by_length = PARAMS["by_length"]
     epochs = epochs.copy().pick([ch for ch in by_length["channels"] if ch in epochs.ch_names])
-    first, last, step = PARAMS["complexity"]["tolerance_range"]
-    r_range = np.round(np.arange(first, last + step / 2, step), 2)
+    r_range = np.array(PARAMS["complexity"]["tolerance_values"])
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
     delay_name = f"Delay_{settings['delay_method'].capitalize()}"
     out = {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # including the median of windows without an estimate
         for length in by_length["lengths"]:
-            starts, n = segment_starts(epochs, length)
-            starts = [starts[i] for i in np.linspace(0, len(starts) - 1, min(by_length["n_windows"], len(starts))).round().astype(int)]
+            starts, n = window_starts(epochs, length)
             delays = np.full((len(starts), data.shape[1]), np.nan)
             dimensions = delays.copy()
             curves = np.full((*delays.shape, settings["dimension_max"]), np.nan)
             tolerances = {m: delays.copy() for m in by_length["dimensions"]}
             apen = {m: np.full((*delays.shape, len(r_range)), np.nan) for m in by_length["dimensions"]}
             for i, start in enumerate(starts):
-                for j, signal in enumerate(segment(data, start, n)):
+                for j, signal in enumerate(window(data, start, n)):
                     delays[i, j], _ = estimate(
                         nk.complexity_delay, signal, delay_max=settings["delay_max"], method=settings["delay_method"], silent=True
                     )
@@ -473,13 +513,10 @@ def embedding_by_length(epochs):
                         method="fnn",
                     )
                     curves[i, j] = info.get("f3", np.nan)
+                    scores = apen_curves(signal, settings["dimension_delay"], by_length["dimensions"], r_range)
                     for m in by_length["dimensions"]:
-                        r, info = estimate(
-                            nk.complexity_tolerance, signal, method="maxApEn", r_range=r_range, delay=settings["dimension_delay"], dimension=m
-                        )
-                        if "Scores" in info:
-                            tolerances[m][i, j] = r
-                            apen[m][i, j] = info["Scores"]
+                        tolerances[m][i, j] = apen_maximum(r_range, scores[m])
+                        apen[m][i, j] = scores[m]
             out[f"{delay_name}_{length}s"] = np.nanmedian(delays, axis=0)
             out[f"Dimension_FNN_{length}s"] = np.nanmedian(dimensions, axis=0)
             out[f"QC_Windows_{length}s"] = len(starts)
@@ -505,27 +542,27 @@ def index_value(function, *args):
 # index in the recording, counting rejected epochs). Their median across epochs is added to
 # the channel-level features.
 def complexity_by_length(epochs):
-    """Complexity indices in segments of increasing length, to choose the segment length.
+    """Complexity indices in windows of increasing length, to choose the window length.
 
-    The segments are made of consecutive clean epochs, so that none spans a rejected epoch, and
+    The windows are made of consecutive clean epochs, so that none spans a rejected epoch, and
     cover the recording without overlapping: the total amount of data is about the same for all
-    lengths, and only the length of the segments differs. Each segment is standardized (the
+    lengths, and only the length of the windows differs. Each window is standardized (the
     correlation dimension fails on signals in volts), and the indices use the fixed delay and
     each dimension in PARAMS["by_length"]["dimensions"]. Sample and approximate entropy use the
-    optimal tolerance of each dimension and length (by_length["tolerances"]), and, for
-    comparison, the usual 0.2 SD (LengthR02_ columns, kept out of the Length_ ones).
-    Epoch-level function: each row is a segment, indexed by its first epoch, so that the values
-    of each segment are in features_epochs.csv.gz and their median across segments in
+    optimal tolerance of each dimension and length (by_length["tolerances"], from the pilot), and,
+    for comparison, the usual 0.2 SD (LengthR02_ columns, kept out of the Length_ ones).
+    Epoch-level function: each row is a window, indexed by its first epoch, so that the values
+    of each window are in features_epochs.csv.gz and their median across windows in
     features.csv. Columns are Length_<index>_<length>s, or Length_<index>_m<dimension>_<length>s.
     This is slow, so only the channels of the 10-20 system are used (about 9 min of CPU per
     reference, more than half for the correlation dimension, whose cost grows with the square
-    of the segment length).
+    of the window length).
     """
     settings, by_length = PARAMS["complexity"], PARAMS["by_length"]
     epochs = epochs.copy().pick([ch for ch in by_length["channels"] if ch in epochs.ch_names])
     delay = PARAMS["embedding"]["dimension_delay"]
     dfa_scales = np.unique(np.geomspace(*settings["dfa_scales"], 8).astype(int))
-    tolerant = {  # Indices that also take a tolerance (in SD, as the segments have an SD of 1): function(signal, dimension, r)
+    tolerant = {  # Indices that also take a tolerance (in SD, as the windows have an SD of 1): function(signal, dimension, r)
         "SampEn": lambda x, m, r: nk.entropy_sample(x, delay=delay, dimension=m, tolerance=r)[0],
         "ApEn": lambda x, m, r: nk.entropy_approximate(x, delay=delay, dimension=m, tolerance=r)[0],
     }
@@ -544,13 +581,13 @@ def complexity_by_length(epochs):
         "Hjorth": lambda x: nk.complexity_hjorth(x)[0],
     }
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
-    rows = {}  # (channel, first epoch): values of the segments of all lengths starting there
+    rows = {}  # (channel, first epoch): values of the windows of all lengths starting there
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for k, length in enumerate(by_length["lengths"]):
-            starts, n = segment_starts(epochs, length)
+            starts, n = window_starts(epochs, length)
             for start in starts:
-                for channel, x in zip(epochs.ch_names, segment(data, start, n)):
+                for channel, x in zip(epochs.ch_names, window(data, start, n)):
                     row = rows.setdefault((channel, epochs.selection[start]), {})
                     row.update({f"Length_{name}_{length}s": index_value(f, x) for name, f in others.items()})
                     for m in by_length["dimensions"]:
@@ -563,10 +600,10 @@ def complexity_by_length(epochs):
 
 
 def embedding_features(epochs):
-    """Features derived from the embedding parameters, in the segments of the complexity indices.
+    """Features derived from the embedding parameters, in the windows of the complexity indices.
 
     The delay, dimension and tolerance are fixed for the population, but how each signal relates
-    to them may itself be a feature. In each segment of PARAMS["complexity"]["segment_length"]
+    to them may itself be a feature. In each window of PARAMS["complexity"]["window_length"]
     (consecutive clean epochs, standardized, as for the complexity indices), with the fixed delay
     and dimension:
 
@@ -575,49 +612,51 @@ def embedding_features(epochs):
     - Embedding_FNN_Slope: the steepest slope of the false-neighbour curve up to the fixed
       dimension (log10 proportion per dimension), i.e., how sharply the embedding unfolds.
     - Embedding_FNN_Floor: the proportion of false neighbours left at the fixed dimension.
-    - Embedding_Tolerance and Embedding_ApEnMax: the tolerance (in SD) at which approximate
-      entropy is maximal, and that maximum (Lu et al., 2008). This is slow, so only in up to
-      tolerance_n_segments evenly spaced segments, whose median curve is saved for the choice
-      of the tolerance (QC_ApEn_r<100 r>).
+    - Embedding_Tolerance: the tolerance (in SD) at which approximate entropy is maximal (Lu et
+      al., 2008), refined between the values tried (apen_maximum()).
+    - Embedding_ApEnMax: that maximum.
 
-    Values are medians across segments (QC_Segments). About 10 min of CPU per reference (64
-    channels), mostly for the tolerance.
+    Values are medians across windows (QC_Windows). The curves the dimension and the tolerance
+    are chosen from are also saved, as medians across windows: the proportion of false nearest
+    neighbours for m = 1 to dimension_max (QC_FNN_m<m>), with NeuroKit2's FNN dimension
+    (Dimension_FNN, a parameter estimate rather than a feature), and approximate entropy for each
+    tolerance tried (QC_ApEn_r<100 r>, rounded to limit the size of features.csv). About 12 min of
+    CPU per reference (64 channels).
     """
     settings = PARAMS["complexity"]
     delay, m = PARAMS["embedding"]["dimension_delay"], settings["dimension"]
-    start, stop, step = settings["tolerance_range"]
-    r_range = np.round(np.arange(start, stop + step / 2, step), 2)
+    dimension_max = PARAMS["embedding"]["dimension_max"]
+    r_range = np.array(settings["tolerance_values"])
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
-    starts, n = segment_starts(epochs, settings["segment_length"])
-    for_tolerance = set(np.linspace(0, len(starts) - 1, min(settings["tolerance_n_segments"], len(starts))).round().astype(int))
-    names = ["Embedding_Delay", "Embedding_FNN_Slope", "Embedding_FNN_Floor", "Embedding_Tolerance", "Embedding_ApEnMax"]
+    starts, n = window_starts(epochs, settings["window_length"])
+    names = ["Embedding_Delay", "Embedding_FNN_Slope", "Embedding_FNN_Floor", "Embedding_Tolerance", "Embedding_ApEnMax", "Dimension_FNN"]
     values = {name: np.full((len(starts), data.shape[1]), np.nan) for name in names}
-    curves = np.full((len(starts), data.shape[1], len(r_range)), np.nan)
+    fnn_curves = np.full((len(starts), data.shape[1], dimension_max), np.nan)
+    apen = np.full((len(starts), data.shape[1], len(r_range)), np.nan)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # including log10(0) and the median of segments without an estimate
+        warnings.simplefilter("ignore")  # including log10(0) and the median of windows without an estimate
         for i, s in enumerate(starts):
-            for j, x in enumerate(segment(data, s, n)):
+            for j, x in enumerate(window(data, s, n)):
                 values["Embedding_Delay"][i, j], _ = estimate(
                     nk.complexity_delay, x, delay_max=PARAMS["embedding"]["delay_max"], method=PARAMS["embedding"]["delay_method"], silent=True
                 )
-                _, info = estimate(nk.complexity_dimension, x, delay=delay, dimension_max=m, method="fnn")  # Curve up to m only
-                fnn = info.get("f3", np.full(m, np.nan))
-                slope = np.diff(np.log10(fnn)).min()
+                values["Dimension_FNN"][i, j], info = estimate(nk.complexity_dimension, x, delay=delay, dimension_max=dimension_max, method="fnn")
+                fnn = info.get("f3", np.full(dimension_max, np.nan))
+                fnn_curves[i, j] = fnn
+                slope = np.diff(np.log10(fnn[:m])).min()
                 values["Embedding_FNN_Slope"][i, j] = slope if np.isfinite(slope) else np.nan
                 values["Embedding_FNN_Floor"][i, j] = fnn[m - 1]
-                if i in for_tolerance:
-                    r, info = estimate(nk.complexity_tolerance, x, method="maxApEn", r_range=r_range, delay=delay, dimension=m)
-                    if "Scores" in info:
-                        values["Embedding_Tolerance"][i, j] = r
-                        values["Embedding_ApEnMax"][i, j] = np.max(info["Scores"])
-                        curves[i, j] = info["Scores"]
+                apen[i, j] = apen_curves(x, delay, [m], r_range)[m]
+                values["Embedding_Tolerance"][i, j] = apen_maximum(r_range, apen[i, j])
+                values["Embedding_ApEnMax"][i, j] = np.nanmax(apen[i, j])
         out = pd.DataFrame({name: np.nanmedian(v, axis=0) for name, v in values.items()}, index=pd.Index(epochs.ch_names, name="channel"))
-        curve = pd.DataFrame(np.nanmedian(curves, axis=0), index=out.index, columns=[f"QC_ApEn_r{round(r * 100)}" for r in r_range])
-    out["QC_Segments"] = len(starts)
-    return pd.concat([out, curve], axis=1)
+        fnn = pd.DataFrame(np.nanmedian(fnn_curves, axis=0), index=out.index, columns=[f"QC_FNN_m{d}" for d in range(1, dimension_max + 1)])
+        apen = pd.DataFrame(np.nanmedian(apen, axis=0).round(4), index=out.index, columns=[f"QC_ApEn_r{round(r * 100)}" for r in r_range])
+    out["QC_Windows"] = len(starts)
+    return pd.concat([out, fnn, apen], axis=1)
 
 
-FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_by_length, embedding_features]
+FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_features, embedding_by_length]
 EPOCH_FEATURES = [complexity_by_length]
 
 
@@ -684,6 +723,8 @@ def process(recording, bids_root, cache_dir, features):
     Each feature is cached in its own file, so that adding a feature only computes that one
     (the recording is preprocessed again, which takes seconds). Failed or excluded recordings
     are cached too (their qc.json has an error) and not retried, except failed downloads.
+    The cache files are written atomically, so that a task killed at its wall time leaves no
+    truncated file behind: rerunning the same command only redoes what was in flight.
     """
     prefix = recording_prefix(recording["name"])
     cache_qc = cache_dir / f"{prefix}_qc.json"
@@ -703,8 +744,8 @@ def process(recording, bids_root, cache_dir, features):
                 path = Path(tmp) / recording["key"]
             computed, qc = extract(path, bids_root, entities, missing)
         for feature, df in computed.items():
-            df.to_csv(files[feature], index=False)
-        cache_qc.write_text(json.dumps(qc))
+            save_atomic(df, files[feature])
+        write_atomic(cache_qc, json.dumps(qc))
     if "error" in qc:
         return None, None, qc
     return *combine(files.values()), qc
@@ -720,9 +761,18 @@ def is_done(recording, cache_dir, features):
 
 
 def write_atomic(path, text):
-    """Write a file in one step, so that concurrent shards never read it half-written."""
+    """Write a file in one step, so that concurrent shards never read it half-written, and a
+    task killed at its wall time never leaves a truncated file that the next run would take as
+    complete (a leftover .tmp file is harmless)."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text)
+    tmp.replace(path)
+
+
+def save_atomic(df, path):
+    """Save a DataFrame as CSV in one step (see write_atomic())."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    df.to_csv(tmp, index=False)
     tmp.replace(path)
 
 
