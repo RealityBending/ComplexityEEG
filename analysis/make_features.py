@@ -81,8 +81,8 @@ PARAMS = {
     },
     "complexity": {  # complexity indices, with the fixed delay
         "window_length": 8,  # s, non-overlapping windows of consecutive clean epochs (chosen from complexity_by_length())
-        "dimension": 5,  # floor of the FNN curve in >= 6-s windows (pilot, embedding_by_length() in 3 windows per length)
-        "tolerance": 0.66,  # x SD (sample and approximate entropy): the optimum for the window length and dimension in the pilot (see by_length)
+        "dimension": 4,  # start of the plateau of the FNN curve at all lengths (40 participants; m = 5 until 2026-11-03, see AGENTS.md)
+        "tolerance": 0.51,  # x SD (sample and approximate entropy): the optimum for the window length and dimension (40 participants, embedding_by_length())
         # x SD, values tried (maximum of approximate entropy): 0.04 apart where the optima fell in the pilot (0.48-0.84,
         # by length and dimension), further apart outside, where the curve only needs its shape. The maximum is refined
         # between them (apen_maximum()), which gives the medians of a grid of 0.02 steps within 0.01 SD at a third of the cost
@@ -90,15 +90,46 @@ PARAMS = {
         "cd_radius": 16,  # number of radii (correlation dimension): same values as the default (64) at half the cost
         "higuchi_kmax": 10,  # fixed (NeuroKit2's default optimizes it for each signal)
         "dfa_scales": [10, 50],  # samples, range of the 8 log-spaced scales: fixed, as the default range grows with length
+        # Differential entropy estimator: fixed, as the default ("auto") switches from Ebrahimi to Vasicek above 1000
+        # samples (between the 4- and 6-s windows), and their biases differ; Ebrahimi's is about constant over 2-10 s
+        "diffen_method": "ebrahimi",
+        # Increment entropy resolution: the largest that leaves fewer possible words than vectors, with m = 5 in 8-s windows
+        # (4^5 = 1024 for ~1970 vectors) and with m = 4 in 2-s windows (4^4 for ~480). With the default (4), 95-98% of the
+        # words are unique with m = 5, so that IncrEn is about log2(N) / (m - 1). Unlike 0 (the signs only), it keeps the
+        # size of the increments (whether it exceeds the SD of the vector), which sets IncrEn apart from ordinal indices
+        "incren_q": 1,
+        # Number of classes of dispersion and symbolic dynamic entropy, the largest that leaves fewer possible words than
+        # vectors in all windows (as incren_q): c^m for DispEn (4^5 = 1024 for ~1970 vectors with m = 5 at 8 s, 4^4 = 256
+        # for ~480 with m = 4 at 2 s), c^(m + 1) for SyDyEn, whose words are a state and the symbol that follows it (3^6 =
+        # 729, 3^5 = 243). With the default (6), DispEn has 6^4 = 1296 possible words for ~480 vectors in 2-s windows
+        "dispen_c": 4,
+        "sydyen_c": 3,
+        # Multiscale entropy: sample entropy of the coarse-grained signal at scales 1-20 (Costa et al., 2005; NeuroKit2's
+        # default in 8-s windows, whose coarsest series keeps 100 samples), fixed at all lengths, with its usual dimension
+        # and tolerance (x SD of the window, the same at all scales): m = 4 is too many for 100-sample series
+        "mse_scales": 20,
+        "mse_dimension": 2,
+        "mse_tolerance": 0.2,
+        # Largest Lyapunov exponent: NeuroKit2's default method ("makowski") is undefined in most EEG windows (62% of 8-s
+        # windows), as the divergence curve levels off within 2-4 samples, leaving no linear part to fit
+        "lle_method": "rosenstein1993",
     },
     "by_length": {  # how the parameters (embedding_by_length()) and the indices (complexity_by_length()) depend on length
-        "lengths": [2, 4, 6, 8, 10],  # s, of consecutive clean epochs: the same for both, as the parameters must match the length
+        # s, of consecutive clean epochs: the same for both, as the parameters must match the length. 16 s is the reference
+        # of the convergence, and 1 s (half an epoch) the short end of the comparison of short and long windows (2-10 s
+        # until 2026-11-04)
+        "lengths": [1, 2, 4, 6, 8, 12, 16],
         "channels": ["Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8", "T7", "C3", "Cz", "C4", "T8", "P7", "P3", "Pz", "P4", "P8", "O1", "O2"],  # 10-20 system (slow)
         "dimensions": [4, 5],  # compared: floor of the FNN curve in 2-s and in >= 6-s windows (pilot)
-        # x SD, for each dimension and length: the median optimal tolerance of the pilot (maximum of approximate entropy,
-        # embedding_by_length() in 3 windows per length), since it depends on both. The usual 0.2 SD is also kept, for comparison (LengthR02_)
-        "tolerances": {4: [0.66, 0.58, 0.54, 0.50, 0.48], 5: [0.84, 0.74, 0.70, 0.66, 0.64]},
-        "usual_tolerance": 0.2,
+        # Dimensions of the indices (complexity_by_length()): the chosen one only since 2026-11-04 (4 and 5 before, whose
+        # values at 2-10 s are in the run of 2026-11-03), which halves the cost; the parameters keep both (above)
+        "index_dimensions": [4],
+        # x SD, for each dimension and length: the median optimal tolerance (maximum of approximate entropy), since it
+        # depends on both. 2-8 s: the pilot's (embedding_by_length() in 3 windows per length). 1, 12 and 16 s (2026-11-04):
+        # extrapolated from the medians of 60 participants at 2-10 s, linear in log(length) (residuals <= 0.005 SD), to be
+        # checked against the estimates of the run (approximate entropy is within 5% of its maximum over ~0.2 SD). The
+        # usual 0.2 SD, a heuristic, is no longer computed for comparison (LengthR02_ columns until the run of 2026-11-04)
+        "tolerances": {4: [0.75, 0.66, 0.58, 0.54, 0.50, 0.47, 0.43], 5: [0.94, 0.84, 0.74, 0.70, 0.66, 0.62, 0.58]},
     },
 }
 
@@ -357,16 +388,32 @@ def estimate(function, signal, **kwargs):
 # epochs (so that none spans a rejected epoch), each standardized.
 def window_starts(epochs, length):
     """First epoch of the non-overlapping windows of `length` seconds that cover the
-    recording, and the number of epochs per window."""
-    n = round(length / PARAMS["epoch_duration"])
+    recording, and the number of epochs per window. Windows shorter than an epoch split each
+    clean epoch: their start is a fraction of an epoch (e.g., 12.5), and n is below 1."""
+    n = length / PARAMS["epoch_duration"]
+    if n < 1:
+        per_epoch = round(1 / n)
+        return [i + j / per_epoch for i in range(len(epochs)) for j in range(per_epoch)], 1 / per_epoch
+    n = round(n)
     runs = np.split(np.arange(len(epochs)), np.where(np.diff(epochs.selection) != 1)[0] + 1)
     return [run[i] for run in runs for i in range(0, len(run) - n + 1, n)], n
 
 
 def window(data, start, n):
-    """Signals of the window of n epochs starting at `start` (epochs end to end), standardized."""
-    signals = data[start : start + n].transpose(1, 0, 2).reshape(data.shape[1], -1)
+    """Signals of the window of n epochs starting at `start` (epochs end to end), standardized.
+    A fractional start or n (windows shorter than an epoch) selects part of an epoch."""
+    first = int(start)
+    signals = data[first : int(np.ceil(start + n))].transpose(1, 0, 2).reshape(data.shape[1], -1)
+    offset = round((start - first) * data.shape[2])
+    signals = signals[:, offset : offset + round(n * data.shape[2])]
     return (signals - signals.mean(axis=1, keepdims=True)) / signals.std(axis=1, ddof=1, keepdims=True)
+
+
+def window_epoch(epochs, start):
+    """Index in the recording (counting rejected epochs) of the first epoch of a window, plus the
+    fraction of the epoch before it for windows shorter than an epoch (e.g., 12.5)."""
+    first = int(start)
+    return epochs.selection[first] + (start - first)
 
 
 def signal_quality(epochs):
@@ -538,6 +585,58 @@ def index_value(function, *args):
     return value if np.isfinite(value) else np.nan
 
 
+def index_values(function, outputs, *args):
+    """Values of the given outputs of a complexity function that returns several (e.g., RQA), from
+    one call, or NaN for those that are undefined or when it fails."""
+    try:
+        values = function(*args)
+    except Exception:
+        return dict.fromkeys(outputs, np.nan)
+    return {k: float(values[k]) if np.isfinite(values[k]) else np.nan for k in outputs}
+
+
+def multiscale_entropy(signal, rescaled=False):
+    """Multiscale entropy (Costa et al., 2002): sample entropy of the coarse-grained signal at
+    scales 1 to mse_scales, summarized as NeuroKit2's index (the area under the curve divided by
+    the range of the scales), or NaN when the entropy of one of its scales is undefined (e.g., no
+    matches in the short coarse-grained series of 2-s windows): NeuroKit2 leaves these scales
+    out, so that the index would average different scales in different windows.
+
+    The standard version (Costa's) keeps the tolerance of the window (mse_tolerance x its SD) at
+    all scales. Coarse-graining lowers the SD of the series, so that this tolerance grows relative
+    to it at coarse scales, where the entropy then tracks the power of the slow frequencies (in the
+    pilot's 8-s windows, rho = 0.67-0.88 with relative delta and theta power at scales 15-20).
+    With rescaled=True, the tolerance is mse_tolerance x the SD of each coarse-grained series
+    (Nikulin & Brismar, 2004; Kosciessa et al., 2020)."""
+    settings = PARAMS["complexity"]
+    m, r = settings["mse_dimension"], settings["mse_tolerance"]
+    if not rescaled:
+        mse, info = nk.entropy_multiscale(signal, scale=settings["mse_scales"], dimension=m, tolerance=r)
+        return mse if np.isfinite(info["Value"]).all() else np.nan
+    scales = np.arange(1, settings["mse_scales"] + 1)
+    values = []
+    for scale in scales:
+        coarse = nk.complexity_coarsegraining(signal, scale=scale, method="nonoverlapping")
+        if len(coarse) <= m + 1:  # Too short for two templates at m + 1 (as NeuroKit2)
+            return np.nan
+        values.append(nk.entropy_sample(coarse, delay=1, dimension=m, tolerance=r * np.std(coarse, ddof=1))[0])
+    values = np.asarray(values, dtype=float)
+    if not np.isfinite(values).all():
+        return np.nan
+    return np.trapezoid(values, x=scales) / (scales[-1] - scales[0])
+
+
+# Outputs of recurrence quantification analysis (RQA) and multifractal DFA (MFDFA) kept as indices,
+# from their check in the 8-s windows of the 40 local pilot recordings (2026-11-04, see indices.md):
+# all but those that are constant (the recurrence rate, fixed at 1%), functions of other outputs
+# (DeteRec = Determinism / recurrence rate, LamiDet = Laminarity / Determinism), near-duplicates
+# (rho >= 0.98 across windows: LEn of L, VEn of TrappingTime) or unreliable (split-half <= 0.57,
+# against >= 0.79 for the others: WMax, which is about the length of the window, and the Max and
+# Delta of the singularity spectrum)
+RQA_OUTPUTS = ["Determinism", "L", "Divergence", "Laminarity", "TrappingTime", "VMax", "W", "WEn", "DiagRec"]
+MFDFA_OUTPUTS = ["Width", "Peak", "Mean", "Asymmetry", "Fluctuation", "Increment"]
+
+
 # Epoch-level feature functions instead return a DataFrame indexed by channel and epoch (its
 # index in the recording, counting rejected epochs). Their median across epochs is added to
 # the channel-level features.
@@ -548,15 +647,18 @@ def complexity_by_length(epochs):
     cover the recording without overlapping: the total amount of data is about the same for all
     lengths, and only the length of the windows differs. Each window is standardized (the
     correlation dimension fails on signals in volts), and the indices use the fixed delay and
-    each dimension in PARAMS["by_length"]["dimensions"]. Sample and approximate entropy use the
-    optimal tolerance of each dimension and length (by_length["tolerances"], from the pilot), and,
-    for comparison, the usual 0.2 SD (LengthR02_ columns, kept out of the Length_ ones).
+    each dimension in PARAMS["by_length"]["index_dimensions"]. Sample, approximate and Kolmogorov
+    entropy use the optimal tolerance of each dimension and length (by_length["tolerances"]).
+    Multiscale entropy has its own dimension, tolerance and scales. RQA (with two
+    distances) and MFDFA give several indices each (RQA_OUTPUTS, MFDFA_OUTPUTS).
     Epoch-level function: each row is a window, indexed by its first epoch, so that the values
     of each window are in features_epochs.csv.gz and their median across windows in
     features.csv. Columns are Length_<index>_<length>s, or Length_<index>_m<dimension>_<length>s.
-    This is slow, so only the channels of the 10-20 system are used (about 9 min of CPU per
-    reference, more than half for the correlation dimension, whose cost grows with the square
-    of the window length).
+    This is slow, so only the channels of the 10-20 system are used (about 20 min of CPU per
+    reference with the 37 indices at 2-10 s and m = 4 and 5; about 30 min estimated with the
+    lengths of 1-16 s, RQA and MFDFA and m = 4 only), mostly for the indices that compare all the pairs of
+    vectors (e.g., RQA, angular and range entropy, the correlation dimension, sample and
+    approximate entropy), whose cost per recording grows with the window length.
     """
     settings, by_length = PARAMS["complexity"], PARAMS["by_length"]
     epochs = epochs.copy().pick([ch for ch in by_length["channels"] if ch in epochs.ch_names])
@@ -565,21 +667,68 @@ def complexity_by_length(epochs):
     tolerant = {  # Indices that also take a tolerance (in SD, as the windows have an SD of 1): function(signal, dimension, r)
         "SampEn": lambda x, m, r: nk.entropy_sample(x, delay=delay, dimension=m, tolerance=r)[0],
         "ApEn": lambda x, m, r: nk.entropy_approximate(x, delay=delay, dimension=m, tolerance=r)[0],
+        "K2En": lambda x, m, r: nk.entropy_kolmogorov(x, delay=delay, dimension=m, tolerance=r)[0],
     }
     embedded = {  # Other indices of the embedded signal: function(signal, dimension)
         "PermEn": lambda x, m: nk.entropy_permutation(x, delay=delay, dimension=m)[0],
+        "WPEn": lambda x, m: nk.entropy_permutation(x, delay=delay, dimension=m, weighted=True)[0],
+        "CPEn": lambda x, m: nk.entropy_permutation(x, delay=delay, dimension=m, conditional=True)[0],
+        "BubbEn": lambda x, m: nk.entropy_bubble(x, delay=delay, dimension=m)[0],
+        "IncrEn": lambda x, m: nk.entropy_increment(x, delay=delay, dimension=m, q=settings["incren_q"])[0],  # increments of consecutive samples
+        "DispEn": lambda x, m: nk.entropy_dispersion(x, delay=delay, dimension=m, c=settings["dispen_c"])[0],
+        "SyDyEn": lambda x, m: nk.entropy_symbolicdynamic(x, delay=delay, dimension=m, c=settings["sydyen_c"])[0],
+        "SlopEn": lambda x, m: nk.entropy_slope(x, delay=delay, dimension=m)[0],
         "SVDEn": lambda x, m: nk.entropy_svd(x, delay=delay, dimension=m)[0],
+        "CoSiEn": lambda x, m: nk.entropy_cosinesimilarity(x, delay=delay, dimension=m)[0],  # tolerance on the angle (0-1): 0.2
+        "RangEn": lambda x, m: nk.entropy_range(x, delay=delay, dimension=m)[0],  # tolerance on the range distance (0-1): 0.2
+        "KLEn": lambda x, m: nk.entropy_kl(x, delay=delay, dimension=m)[0],
+        "DistrEn": lambda x, m: nk.entropy_distribution(x, delay=delay, dimension=m)[0],
+        "AngEn": lambda x, m: nk.entropy_angular(x, delay=delay, dimension=m)[0],
         "FI": lambda x, m: nk.fisher_information(x, delay=delay, dimension=m)[0],
         "CD": lambda x, m: nk.fractal_correlation(x, delay=delay, dimension=m, radius=settings["cd_radius"])[0],
+        "LLE": lambda x, m: nk.complexity_lyapunov(x, delay=delay, dimension=m, method=settings["lle_method"])[0],  # per sample
     }
     others = {
+        "PhasEn": lambda x: nk.entropy_phase(x, delay=delay)[0],  # the delay, but no dimension
+        "GridEn": lambda x: nk.entropy_grid(x, delay=delay)[0],  # the delay, but no dimension
+        "DiffEn": lambda x: nk.entropy_differential(x, method=settings["diffen_method"])[0],
+        "PowEn": lambda x: nk.entropy_power(x)[0],
+        "CREn": lambda x: nk.entropy_cumulativeresidual(x)[0],
+        "FSI": lambda x: nk.fishershannon_information(x)[0],
+        "SpEn": lambda x: nk.entropy_spectral(x, sampling_rate=PARAMS["sfreq"])[0],
+        "AttEn": lambda x: nk.entropy_attention(x)[0],
+        "RatEn": lambda x: nk.entropy_rate(x)[0],
+        "EnofEn": lambda x: nk.entropy_ofentropy(x)[0],
+        "MSEn": lambda x: multiscale_entropy(x),  # its own dimension, tolerance and scales
+        "MSEnR": lambda x: multiscale_entropy(x, rescaled=True),  # the tolerance rescaled to each coarse-grained series
         "HFD": lambda x: nk.fractal_higuchi(x, k_max=settings["higuchi_kmax"])[0],
         "KFD": lambda x: nk.fractal_katz(x)[0],
         "PFD": lambda x: nk.fractal_petrosian(x)[0],
         "DFA": lambda x: nk.fractal_dfa(x, scale=dfa_scales)[0],
         "LZC": lambda x: nk.complexity_lempelziv(x)[0],
         "Hjorth": lambda x: nk.complexity_hjorth(x)[0],
+        # The other outputs of the indices are kept when they are indices of their own (for the structure of the
+        # indices), but not Hjorth's activity (the variance: constant in standardized windows), the Kolmogorov count
+        # of LZC (LZC x n / log2(n): the same at a fixed length), the intercepts of HFD and LLE (fit parameters), the
+        # excess entropy of RatEn and the reverse dispersion entropy (rho = -0.99 and -0.98 with RatEn and DispEn across
+        # 8-s windows), the gridded distribution rate of GridEn (1 in most windows), the Fisher information of FSI
+        # (FSI / PowEn) or the four entropies of AttEn (its components)
+        "HjorthMobility": lambda x: nk.complexity_hjorth(x)[1]["Mobility"],
+        "AvEn": lambda x: nk.entropy_ofentropy(x)[1]["AvEn"],  # average entropy of the windows of EnofEn
     }
+    # Functions with several outputs (one call for all): function(signal[, dimension]) -> {output: value}, in
+    # columns Length_<name>_<output>[_m<dimension>]_<length>s. RQA is computed at a recurrence rate of 1% (the
+    # default tolerance), so that both distances have the same density of recurrences: the Euclidean (the default),
+    # and the Chebyshev distance of sample, approximate and Kolmogorov entropy, with which a recurrence at m + 1 is
+    # a recurrence at m that recurs again one delay later along its diagonal (a match of sample entropy)
+    embedded_outputs = {
+        "RQAE": lambda x, m: nk.complexity_rqa(x, delay=delay, dimension=m, distance="euclidean")[0].iloc[0],
+        "RQAC": lambda x, m: nk.complexity_rqa(x, delay=delay, dimension=m, distance="chebyshev")[0].iloc[0],
+    }
+    other_outputs = {
+        "MFDFA": lambda x: nk.fractal_dfa(x, scale=dfa_scales, multifractal=True)[0].iloc[0],  # the scales of DFA
+    }
+    outputs = {"RQAE": RQA_OUTPUTS, "RQAC": RQA_OUTPUTS, "MFDFA": MFDFA_OUTPUTS}
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
     rows = {}  # (channel, first epoch): values of the windows of all lengths starting there
     with warnings.catch_warnings():
@@ -588,14 +737,17 @@ def complexity_by_length(epochs):
             starts, n = window_starts(epochs, length)
             for start in starts:
                 for channel, x in zip(epochs.ch_names, window(data, start, n)):
-                    row = rows.setdefault((channel, epochs.selection[start]), {})
+                    row = rows.setdefault((channel, window_epoch(epochs, start)), {})
                     row.update({f"Length_{name}_{length}s": index_value(f, x) for name, f in others.items()})
-                    for m in by_length["dimensions"]:
+                    for name, f in other_outputs.items():
+                        row.update({f"Length_{name}_{o}_{length}s": v for o, v in index_values(f, outputs[name], x).items()})
+                    for m in by_length["index_dimensions"]:
                         r = by_length["tolerances"][m][k]
                         row.update({f"Length_{name}_m{m}_{length}s": index_value(f, x, m, r) for name, f in tolerant.items()})
                         row.update({f"Length_{name}_m{m}_{length}s": index_value(f, x, m) for name, f in embedded.items()})
-                        r = by_length["usual_tolerance"]
-                        row.update({f"LengthR02_{name}_m{m}_{length}s": index_value(f, x, m, r) for name, f in tolerant.items()})
+                        for name, f in embedded_outputs.items():
+                            values = index_values(f, outputs[name], x, m)
+                            row.update({f"Length_{name}_{o}_m{m}_{length}s": v for o, v in values.items()})
     return pd.DataFrame([{"channel": c, "epoch": e, **v} for (c, e), v in rows.items()]).set_index(["channel", "epoch"])
 
 

@@ -55,9 +55,9 @@ EB_MODULES="${CEEG_EB_MODULES:-/mnt/shared/easybuild/modules/all}"
 VENV="${CEEG_VENV:-${USERS_DIR}/venv}"
 
 # Shape of `run`: SHARDS tasks x CPUS recordings in parallel, on `general` (8 h; `long`
-# and `sussexneuro` are used by other projects). A recording takes ~2 h of CPU with everything
+# and `sussexneuro` are used by other projects). A recording takes ~2.5 h of CPU with everything
 # (2026-11-03, timed locally: embedding_by_length() ~50 min, embedding_features() ~30 min,
-# complexity_by_length() ~26 min; 2-3x more on a busy node) and < 1 GB, so size each array to
+# complexity_by_length() ~1 h with its 37 indices; 2-3x more on a busy node) and < 1 GB, so size each array to
 # ONE WAVE: SHARDS = recordings / CPUS (cached recordings finish in seconds), e.g. 40 x 4 for 40
 # participants (160 recordings). Without the analyses by length (--features), a recording
 # takes ~40 min. Caps: 400 CPUs on general, 550 for

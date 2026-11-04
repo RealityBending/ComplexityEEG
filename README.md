@@ -11,12 +11,12 @@ This study is a follow-up of [*The Structure of Chaos*](https://github.com/Domin
 ## Roadmap
 
 1. **Identify suitable open-access datasets** *(in progress)*
-2. Preprocess the resting-state recordings and compute the complexity indices *(pilot on 40 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
-3. Estimate the structure of the indices with EGA and assess its stability
+2. Preprocess the resting-state recordings and compute the complexity indices *(pilot on 60 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
+3. Estimate the structure of the indices with EGA and assess its stability *(pipeline: bootstrapped hierarchical EGA in one condition and reference, and its invariance in the others)*
 
 ## Usage
 
-The scripts are in [analysis/](analysis/) and are run from the repository root. The Python dependencies are `mne`, `autoreject`, `scikit-learn`, `pandas`, `joblib`, `fooof` (1.1.1) and `neurokit2`. The R dependencies are `tidyverse`, `easystats`, `lme4`, `ggdist` and `ggside`.
+The scripts are in [analysis/](analysis/) and are run from the repository root. The Python dependencies are `mne`, `autoreject`, `scikit-learn`, `pandas`, `joblib`, `fooof` (1.1.1) and `neurokit2`. The R dependencies are `tidyverse`, `easystats`, `lme4`, `ggdist`, `ggside`, `EGAnet` and `ggraph`.
 
 ```bash
 # 1. Preprocess the recordings and extract features (streamed from OpenNeuro)
@@ -25,7 +25,8 @@ python analysis/make_features.py --dataset ds005385 --n-subjects 10 --session se
 # 2. Choose the parameters of the complexity indices
 quarto render analysis/1_parameters.qmd
 
-# 3. Analyse the structure of the indices
+# 3. Time the complexity indices (on a local copy, downloaded with analysis/download_data.py), then analyse their structure
+python analysis/time_indices.py --bids data/ds005385 --n-recordings 2
 quarto render analysis/2_structure.qmd
 ```
 
