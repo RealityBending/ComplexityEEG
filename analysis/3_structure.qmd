@@ -1,6 +1,6 @@
 ---
 title: "ComplexityEEG"
-subtitle: "2. Structure of the indices"
+subtitle: "3. Structure of the indices"
 format:
   html:
     toc: true
@@ -14,7 +14,7 @@ execute:
 
 ## Workflow
 
-The features are computed by [`make_features.py`](make_features.py) and analysed in two reports: the [parameters of the complexity indices](1_parameters.html), and the structure of the indices (this one). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
+The features are computed by [`make_features.py`](make_features.py) and analysed in three reports: the [parameters of the complexity indices](1_parameters.html), their [differences between scalp locations](2_location.html), and the structure of the indices (this one). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
 
 ```{dot}
 //| file: workflow.dot
@@ -31,17 +31,32 @@ library(EGAnet)
 library(ggraph)
 
 options(knitr.kable.NA = "") # Empty cells for missing values in the tables
+
+# Parallel map for the resampling loops (UVA bootstrap, invariance permutations). A PSOCK cluster, since
+# Windows cannot fork: the workers only have EGAnet, purrr and the objects exported. The random draws are
+# made beforehand in the main process, so that the results are those of a serial loop
+n_cores <- max(1, parallel::detectCores() - 2)
+par_map <- function(x, f, export = character()) {
+  cl <- parallel::makeCluster(n_cores)
+  on.exit(parallel::stopCluster(cl))
+  parallel::clusterEvalQ(cl, {
+    library(EGAnet)
+    library(purrr)
+  })
+  parallel::clusterExport(cl, export, envir = parent.frame())
+  parallel::parLapply(cl, x, f)
+}
 ```
 
 ## Data
 
-The features are computed for each channel by [`make_features.py`](make_features.py), with three references: average, linked mastoids (TP9/TP10), and current source density (CSD). The CSD (surface Laplacian) is reference-free, and attenuates the activity spread by volume conduction. All references use the same clean epochs, so only the reference differs. The features are:
+The features are computed for each channel by [`make_features.py`](make_features.py), with three references: average, linked mastoids (TP9/TP10), and current source density (CSD). The CSD (surface Laplacian) is reference-free, and attenuates the activity spread by volume conduction. All references use the same clean epochs, so only the reference differs. The structure is studied with two of them (2026-11-06): the CSD, the reference-free estimate that high-density montages allow, and the linked mastoids, which low-density montages (e.g., 16 or 32 channels), with which neither the CSD nor the average reference is accurate, are typically left with. The average reference is only kept in the calibration analyses ([parameters](1_parameters.html), [location](2_location.html)), to back up this choice. The features are:
 
 - Band power: absolute and relative power in each frequency band
 - Spectral parameters (FOOOF): aperiodic (1/f) offset and exponent, and the frequency, power and bandwidth of the alpha peak
 - Signal quality: the proportion of epochs in which the channel was interpolated (by autoreject, or as a bad channel), the kurtosis and the amplitude variability of the signal, and the proportion of rejected epochs of the recording. An index or a cluster that correlates with them captures, or is sensitive to, noise rather than brain activity.
 - Embedding features: in the windows of the complexity indices, with the delay and dimension fixed for the population, how each signal relates to them: its optimal delay, the steepest slope of its false-neighbour curve, the proportion of false neighbours left at the fixed dimension, and the tolerance at which approximate entropy is maximal, with that maximum (see the [first report](1_parameters.html#delay)). They describe the dynamics of each signal, as the complexity indices do, so they enter the structure with them.
-- Complexity indices, named by type (NeuroKit2's families): entropy (`Entropy_`: sample, approximate, Kolmogorov, permutation, weighted and conditional permutation, bubble, increment, dispersion, symbolic dynamic, slope, SVD, cosine similarity, range, Kozachenko–Leonenko, distribution, angular, phase, grid, differential, cumulative residual, spectral, attention, multiscale entropy (with the tolerance of the window or of each scale), entropy power, the entropy rate, entropy of entropy and the average entropy), information (`Information_`: Fisher and Fisher–Shannon information), fractal (`Fractal_`: correlation dimension, Higuchi's, Katz's and Petrosian's fractal dimensions, DFA, and the singularity spectrum of multifractal DFA, `Fractal_MFDFA_`) and complexity (`Complexity_`: Lempel-Ziv complexity, Hjorth's complexity and mobility, the largest Lyapunov exponent, and recurrence quantification analysis with the Euclidean and the Chebyshev distance, `Complexity_RQAE_` and `Complexity_RQAC_`). For now, they are the indices of the [analysis of the window length](1_parameters.html#length-indices), in its windows of the chosen length and with the chosen dimension, so that they need not be computed again, with the other outputs of these indices that are indices of their own (Hjorth's mobility, and the average entropy, an output of entropy of entropy). Those not computed yet (multiscale entropy with the tolerance of each scale, multifractal DFA and recurrence quantification analysis, added on 2026-11-04) are left out until they are. They are only computed in the 19 channels of the 10–20 system. Their calls and settings are in [`indices.md`](indices.md).
+- Complexity indices, named by type (NeuroKit2's families): entropy (`Entropy_`: sample, approximate, Kolmogorov, permutation, weighted and conditional permutation, bubble, increment, dispersion, symbolic dynamic, slope, SVD, cosine similarity, range, Kozachenko–Leonenko, distribution, angular, phase, grid, differential, cumulative residual, spectral, attention, multiscale entropy (with the tolerance of the window or of each scale), entropy power, the entropy rate, entropy of entropy and the average entropy), information (`Information_`: Fisher and Fisher–Shannon information), fractal (`Fractal_`: correlation dimension, Higuchi's, Katz's and Petrosian's fractal dimensions, DFA, and the singularity spectrum of multifractal DFA, `Fractal_MFDFA_`) and complexity (`Complexity_`: Lempel-Ziv complexity, Hjorth's complexity and mobility, the largest Lyapunov exponent, and recurrence quantification analysis with the Euclidean distance, `Complexity_RQAE_`). The other outputs of these indices that are indices of their own are included (Hjorth's mobility, and the average entropy, an output of entropy of entropy), and the indices added on 2026-11-05 (e.g., the Hurst exponent, line length, time irreversibility). Each index is computed once, in all channels, in the windows of its tier (2, 8 or 16 s, see below). Their calls and settings are in [`indices.md`](indices.md).
 
 The quality control of the preprocessing and the choice of the parameters of the complexity indices are in the [first report](1_parameters.html).
 
@@ -50,34 +65,29 @@ df <- read.csv("../data/features/ds005385/features.csv")
 params <- jsonlite::read_json("../data/features/ds005385/params.json")
 
 min_r2 <- 0.8 # Spectral parameters of channels with a poorer fit are treated as missing
-references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
+references <- c(csd = "CSD", mastoids = "Linked mastoids") # Not the average reference (calibration only)
+df <- filter(df, reference %in% names(references))
 
-# Complexity indices: those of the analysis by length (Length_<index>[_m<m>]_<length>s) in the
-# windows of the chosen length and with the chosen dimension, renamed <type>_<index>
-index_types <- c(
-  SampEn = "Entropy", ApEn = "Entropy", K2En = "Entropy", PermEn = "Entropy", WPEn = "Entropy", CPEn = "Entropy",
-  BubbEn = "Entropy", IncrEn = "Entropy", DispEn = "Entropy", SyDyEn = "Entropy", SlopEn = "Entropy", SVDEn = "Entropy",
-  CoSiEn = "Entropy", RangEn = "Entropy", KLEn = "Entropy", DistrEn = "Entropy", AngEn = "Entropy",
-  PhasEn = "Entropy", GridEn = "Entropy", DiffEn = "Entropy", PowEn = "Entropy", CREn = "Entropy", SpEn = "Entropy",
-  AttEn = "Entropy", RatEn = "Entropy", EnofEn = "Entropy", AvEn = "Entropy", MSEn = "Entropy", MSEnR = "Entropy",
-  FI = "Information", FSI = "Information",
-  CD = "Fractal", HFD = "Fractal", KFD = "Fractal", PFD = "Fractal", DFA = "Fractal",
-  LZC = "Complexity", Hjorth = "Complexity", HjorthMobility = "Complexity", LLE = "Complexity"
-)
-# The outputs of the functions that give several indices, as <function>_<output> (RQA_OUTPUTS and
-# MFDFA_OUTPUTS in make_features.py): RQA with the Euclidean (RQAE) and Chebyshev (RQAC) distance
-rqa_outputs <- c("Determinism", "L", "Divergence", "Laminarity", "TrappingTime", "VMax", "W", "WEn", "DiagRec")
-mfdfa_outputs <- c("Width", "Peak", "Mean", "Asymmetry", "Fluctuation", "Increment")
-index_types <- c(
-  index_types,
-  set_names(rep("Fractal", length(mfdfa_outputs)), paste0("MFDFA_", mfdfa_outputs)),
-  set_names(rep("Complexity", 2 * length(rqa_outputs)), paste0(rep(c("RQAE_", "RQAC_"), each = length(rqa_outputs)), rqa_outputs))
-)
-chosen <- paste0("^Length_(", paste(names(index_types), collapse = "|"), ")(_m", params$complexity$dimension, ")?_", params$complexity$window_length, "s$")
-df <- rename_with(df, \(x) {
-  index <- str_match(x, chosen)[, 2]
-  paste0(index_types[index], "_", index)
-}, matches(chosen))
+# Complexity indices: each is computed once, in the windows of its tier and with the dimension and
+# tolerance of that length (tier_short(), tier_medium() and tier_long() of make_features.py, in all
+# channels), in columns <type>_<index>[_<output>]
+tiers <- map(params$tier_indices, \(t) tibble(
+  length = t$length, dimension = t$dimension, tolerance = t$tolerance, index = unlist(t$indices)
+)) |>
+  bind_rows(.id = "tier")
+index_tier <- set_names(paste(tiers$length, "s"), tiers$index) # Window length of each index
+```
+
+The complexity indices are computed in three tiers, each in the windows of the length from which all its indices order the participants as the longest windows do (see the [analysis of the window length](1_parameters.html#length-indices) and [`2_location.qmd`](2_location.html)), with the dimension and tolerance estimated at that length (@tbl-tiers). The tolerance is only used by sample, approximate and Kolmogorov entropy, all in the medium tier.
+
+```{r}
+#| label: tbl-tiers
+#| tbl-cap: "Tiers of the complexity indices: the window length, embedding dimension and tolerance (SD) they are computed with, and their indices."
+
+tiers |>
+  summarise(n = n(), Indices = paste(index, collapse = ", "), .by = c(tier, length, dimension, tolerance)) |>
+  transmute(Tier = str_to_title(tier), Length = paste(length, "s"), Dimension = dimension, Tolerance = tolerance, n, Indices) |>
+  knitr::kable()
 ```
 
 This analysis uses the first `r n_distinct(df$participant_id)` participants of the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
@@ -89,13 +99,14 @@ The features are averaged across channels, giving one row per participant, condi
 - Only channels present for all references are used (the mastoid channels are dropped with the mastoid reference).
 - Spectral parameters from poorly fitted channels are left out of the average.
 - The alpha peak frequency and bandwidth of channels without an alpha peak are also left out.
-- The complexity indices are only computed in the 19 channels of the 10–20 system (for now), so they are averaged across these, and so are the embedding features, which enter the structure with them.
+- The complexity indices and the embedding features are computed in all channels, and averaged across all of them (whole scalp). Whether a whole-scalp average makes sense for each index is examined in [`2_location.qmd`](2_location.html). The average across the 19 channels of the 10–20 system, which the analysis by length uses, is compared below.
 - Only the recordings made before the cognitive battery (`pre`) are used, so that each participant appears once per condition.
 
 ```{r}
 identifiers <- c("participant_id", "session", "task", "acquisition", "run", "reference", "channel")
 features <- setdiff(names(df), identifiers)
 features <- features[!str_detect(features, "^(QC|Length|LengthR02|Delay|Dimension|Tolerance)_")] # Fit diagnostics, the other indices by length, and the parameter estimates
+features <- features[!str_detect(features, "^(Entropy|Information|Fractal|Complexity)_") | str_remove(features, "^[A-Za-z]+_") %in% tiers$index] # The complexity indices of the tiers (not the cached RQA with the Chebyshev distance, dropped on 2026-11-06)
 families <- str_remove(features, "_.*")
 features <- features[order(match(families, unique(families)))] # Group features by family
 specparam <- features[str_detect(features, "^Freqspec_")]
@@ -107,27 +118,42 @@ channels <- df |>
   filter(n == n_distinct(df$reference)) |>
   pull(channel)
 
-# The embedding features are computed in all channels: keep the channels of the complexity indices
-df <- mutate(df, across(starts_with("Embedding_"), \(x) if_else(channel %in% unlist(params$by_length$channels), x, NA)))
-
-data <- df |>
-  filter(acquisition == "pre", channel %in% channels) |>
-  mutate(across(all_of(specparam), \(x) if_else(QC_SpecParam_R2 < min_r2, NA, x))) |>
-  summarise(across(all_of(features), \(x) mean(x, na.rm = TRUE)), .by = c(participant_id, task, reference))
+average_channels <- function(df, channels) {
+  df |>
+    filter(acquisition == "pre", channel %in% channels) |>
+    mutate(across(all_of(specparam), \(x) if_else(QC_SpecParam_R2 < min_r2, NA, x))) |>
+    summarise(across(all_of(features), \(x) mean(x, na.rm = TRUE)), .by = c(participant_id, task, reference))
+}
+data <- average_channels(df, channels)
 
 data |>
   count(task, reference)
 ```
 
+```{r}
+# Whole-scalp average against the average of the 19 channels of the 10–20 system, across participants
+channels_1020 <- intersect(unlist(params$by_length$channels), channels)
+scalp_1020 <- inner_join(
+  pivot_longer(data, all_of(indices), names_to = "index", values_to = "all"),
+  pivot_longer(average_channels(df, channels_1020), all_of(indices), names_to = "index", values_to = "c1020"),
+  by = c("participant_id", "task", "reference", "index")
+) |>
+  summarise(r = cor(all, c1020, method = "spearman", use = "complete.obs"), .by = c(index, task, reference)) |>
+  summarise(r = min(r), .by = index) |> # Lowest across conditions and references
+  arrange(r)
+```
+
+The average across all `r length(channels)` channels orders the participants as the average across the `r length(channels_1020)` channels of the 10–20 system does (Spearman's ρ, lowest across conditions and references: median `r sprintf("%.2f", median(scalp_1020$r))`, ρ < 0.95 for `r sum(scalp_1020$r < 0.95)` of the `r nrow(scalp_1020)` indices: `r paste(sprintf("%s (%.2f)", str_remove(head(scalp_1020$index[scalp_1020$r < 0.95], 10), "^[A-Za-z]+_"), head(scalp_1020$r[scalp_1020$r < 0.95], 10)), collapse = ", ")`).
+
 ## Correlation matrix
 
 Note that relative powers sum to 1 across bands. They are therefore linearly dependent, which will matter for EGA. With the CSD, absolute power is in (µV/m²)² rather than µV², which does not affect the correlations.
 
-The features are sorted by hierarchical clustering of their absolute correlations (distance 1 − |*r*|), so that strongly related features are next to each other, whether the correlation is positive or negative. The sign depends on the direction in which each feature is scored (e.g., an index of irregularity and one of regularity can measure the same thing), not on how closely they are related, so it should not separate them; the colours still show it. The order is that of the first matrix (eyes closed, average reference), and is used for all tabs so that they can be compared at a glance.
+The features are sorted by hierarchical clustering of their absolute correlations (distance 1 − |*r*|), so that strongly related features are next to each other, whether the correlation is positive or negative. The sign depends on the direction in which each feature is scored (e.g., an index of irregularity and one of regularity can measure the same thing), not on how closely they are related, so it should not separate them; the colours still show it. The order is that of the first matrix (eyes closed, CSD), and is used for all tabs so that they can be compared at a glance.
 
 ```{r}
 r <- data |>
-  filter(task == "EyesClosed", reference == "average") |>
+  filter(task == "EyesClosed", reference == "csd") |>
   select(all_of(features)) |>
   cor(use = "pairwise.complete.obs") # Pearson, as correlation()
 feature_order <- rownames(r)[hclust(as.dist(1 - abs(r)))$order]
@@ -146,26 +172,26 @@ plot_correlations <- function(data, condition, ref) {
 
 ::: {.panel-tabset}
 
-### Eyes closed (average)
+### Eyes closed (CSD)
 
 ```{r}
-#| label: fig-correlation-closed-average
-#| fig-cap: "Correlations between the features: eyes closed, average reference"
+#| label: fig-correlation-closed-csd
+#| fig-cap: "Correlations between the features: eyes closed, CSD"
 #| fig-width: 13
 #| fig-height: 12
 
-plot_correlations(data, "EyesClosed", "average")
+plot_correlations(data, "EyesClosed", "csd")
 ```
 
-### Eyes open (average)
+### Eyes open (CSD)
 
 ```{r}
-#| label: fig-correlation-open-average
-#| fig-cap: "Correlations between the features: eyes open, average reference"
+#| label: fig-correlation-open-csd
+#| fig-cap: "Correlations between the features: eyes open, CSD"
 #| fig-width: 13
 #| fig-height: 12
 
-plot_correlations(data, "EyesOpen", "average")
+plot_correlations(data, "EyesOpen", "csd")
 ```
 
 ### Eyes closed (mastoids)
@@ -190,28 +216,6 @@ plot_correlations(data, "EyesClosed", "mastoids")
 plot_correlations(data, "EyesOpen", "mastoids")
 ```
 
-### Eyes closed (CSD)
-
-```{r}
-#| label: fig-correlation-closed-csd
-#| fig-cap: "Correlations between the features: eyes closed, CSD"
-#| fig-width: 13
-#| fig-height: 12
-
-plot_correlations(data, "EyesClosed", "csd")
-```
-
-### Eyes open (CSD)
-
-```{r}
-#| label: fig-correlation-open-csd
-#| fig-cap: "Correlations between the features: eyes open, CSD"
-#| fig-width: 13
-#| fig-height: 12
-
-plot_correlations(data, "EyesOpen", "csd")
-```
-
 :::
 
 ### Reference comparison
@@ -230,7 +234,7 @@ cor_matrix <- function(data, condition, ref) {
 
 map(c("EyesClosed", "EyesOpen"), \(condition) {
   r <- map(set_names(names(references)), \(ref) cor_matrix(data, condition, ref))
-  lower <- lower.tri(r$average)
+  lower <- lower.tri(r[[1]])
   combn(names(references), 2, simplify = FALSE, FUN = \(pair) {
     data.frame(
       References = paste(references[pair], collapse = " vs. "),
@@ -303,7 +307,8 @@ uva <- expand_grid(reference = names(references), task = c("EyesClosed", "EyesOp
     x <- data |>
       filter(task == condition, reference == ref) |>
       select(all_of(indices))
-    flagged <- map(1:500, \(i) overlap(MASS::mvrnorm(nrow(x), rep(0, ncol(x)), cor(x))) >= wto_cutoff)
+    samples <- map(1:500, \(i) MASS::mvrnorm(nrow(x), rep(0, ncol(x)), cor(x)))
+    flagged <- par_map(samples, \(s) UVA(s, reduce = FALSE)$wto$matrix >= 0.25) # wto_cutoff
     full_join(
       rename(pairwise(overlap(x)), wto = value),
       rename(pairwise(reduce(flagged, `+`) / length(flagged)), frequency = value),
@@ -314,7 +319,7 @@ uva <- expand_grid(reference = names(references), task = c("EyesClosed", "EyesOp
 
 ```{r}
 #| label: tbl-redundancy
-#| tbl-cap: "Pairs of indices flagged by UVA (weighted topological overlap ≥ 0.25) in at least one condition and reference. Flagged: number of conditions and references (of 6) in which the pair is flagged. Overlap and frequency (proportion of bootstrap samples in which it is flagged): range across conditions and references. Redundant: flagged in all."
+#| tbl-cap: "Pairs of indices flagged by UVA (weighted topological overlap ≥ 0.25) in at least one condition and reference. Flagged: number of conditions and references (of 4) in which the pair is flagged. Overlap and frequency (proportion of bootstrap samples in which it is flagged): range across conditions and references. Redundant: flagged in all."
 
 short_name <- \(x) str_remove(x, "^[A-Za-z]+_") # Index without its type
 
@@ -342,13 +347,13 @@ The structure cannot tell which index of a redundant set to keep, since they are
 
 1. **Reliability.** The indices whose test–retest reliability is within 0.05 of the best of their set are eligible. The test–retest reliability is the Spearman correlation across participants between the recordings before and after the cognitive battery (channel-averaged), averaged across conditions and references.
 2. **Settings.** Of the eligible indices, the one that needs the fewest settings (other than the window length) is kept, since each setting is a choice to justify and report.
-3. **Computation time.** Ties are broken by the median time per window (one channel, in the windows of the chosen length and with the chosen dimension), measured by [`time_indices.py`](time_indices.py) on one machine, where only large differences are meaningful.
+3. **Computation time.** Ties are broken by the median time per window (one channel, in 8-s windows with m = 4, whatever the tier of the index, so that the times are comparable), measured by [`time_indices.py`](time_indices.py) on one machine, where only large differences are meaningful.
 
 The sensitivity to noise, the largest Spearman correlation with a signal-quality feature (averaged across conditions and references), is given for information.
 
 ```{r}
 #| label: tbl-redundancy-choice
-#| tbl-cap: "Choice of the index kept in each redundant set. Reliability: test–retest (Spearman). Noise: largest absolute Spearman correlation with a signal-quality feature. Time: median per window (ms; not measured for the embedding features). Indices in italics are not eligible (reliability more than 0.05 below the best of the set)."
+#| tbl-cap: "Choice of the index kept in each redundant set. Window: the length of the windows of its tier (the embedding features are in 8-s windows). Reliability: test–retest (Spearman). Noise: largest absolute Spearman correlation with a signal-quality feature. Time: median per window (ms; not measured for the embedding features). Indices in italics are not eligible (reliability more than 0.05 below the best of the set)."
 
 # Settings each index needs, other than the window length (see indices.md), whether set to NeuroKit2's default or not
 index_settings <- list(
@@ -366,9 +371,16 @@ index_settings <- list(
   CD = c("delay", "dimension", "radii"), HFD = "k max", KFD = character(), PFD = "binarization", DFA = c("scales", "detrending order"),
   MFDFA = c("scales", "detrending order", "q values"),
   LZC = "binarization", Hjorth = character(), HjorthMobility = character(),
+  CWPEn = c("delay", "dimension"), PLZC = c("delay", "dimension"), CJS = c("delay", "dimension"),
+  MIG = c("delay", "dimension", "binarization"), FC = c("delay", "dimension", "binarization"),
+  Hurst = "scales", SDA = "scales", PSDFD = "spectrum estimator", NLD = character(),
+  LL = character(), SFD = character(),
+  RR = character(), DT = character(), WE = "spectrum estimator",
+  Trev = "delay", UDB = "delay", RotAsym = "delay",
+  CCE = c("delay", "pattern length", "levels"), NCCE = c("delay", "pattern length", "levels"),
+  MSWPEn = c("scales", "dimension"),
   LLE = c("delay", "dimension", "separation", "trajectory length"),
   RQAE = c("delay", "dimension", "distance", "recurrence rate", "minimum line length"),
-  RQAC = c("delay", "dimension", "distance", "recurrence rate", "minimum line length"),
   Delay = c("maximum delay", "mutual information estimator"),
   FNN_Slope = c("delay", "dimension", "neighbour thresholds", "Theiler window"),
   FNN_Floor = c("delay", "dimension", "neighbour thresholds", "Theiler window"),
@@ -416,7 +428,7 @@ kept <- setdiff(indices, choice$index[!choice$Kept])
 
 choice |>
   transmute(
-    Set, Index = if_else(eligible, name, paste0("*", name, "*")), Reliability, Noise, Settings, Time,
+    Set, Index = if_else(eligible, name, paste0("*", name, "*")), Window = index_tier[name], Reliability, Noise, Settings, Time,
     Kept = if_else(Kept, "Yes", "")
   ) |>
   knitr::kable(digits = 2)
@@ -428,16 +440,16 @@ The structure is estimated on the `r length(kept)` indices kept: `r paste(short_
 
 Exploratory Graph Analysis (EGA; Golino & Epskamp, 2017) estimates the network of partial correlations between the indices (GLASSO with EBIC model selection, on the Pearson correlations, as in the matrices above) and finds its communities, which correspond to dimensions. Hierarchical EGA (Jiménez et al., 2023) does so at two levels: it finds the lower-order communities of the indices (Louvain algorithm, with consensus clustering), computes a network score for each from the (revised) network loadings of its indices, and finds the higher-order dimensions in the network of these scores. EGAnet marks it as experimental.
 
-The structure is estimated in one condition and reference, the main one, and then tested in the others (see [Invariance](#invariance)), rather than estimated in each separately: with this sample size, a structure estimated in each would be unstable, so that the differences between them would mostly be noise, and the recommendations need one structure. The main condition and reference are set beforehand: the eyes closed, the usual condition of resting-state studies, with the average reference, the most common. They are not chosen from the results (e.g., the clearest structure), which would also select the noise of that structure, and make the others look less invariant than they are. The reference will be the one recommended by Study 1, once chosen.
+The structure is estimated in one condition and reference, the main one, and then tested in the others (see [Invariance](#invariance)), rather than estimated in each separately: with this sample size, a structure estimated in each would be unstable, so that the differences between them would mostly be noise, and the recommendations need one structure. The main condition and reference are set beforehand: the eyes closed, the usual condition of resting-state studies, with the CSD, the reference recommended when the montage allows it (the linked mastoids, for low-density montages, are tested in the [invariance](#invariance) step). They are not chosen from the results (e.g., the clearest structure), which would also select the noise of that structure, and make the others look less invariant than they are.
 
-The stability of the main structure is estimated by bootstrap (Christensen & Golino, 2021): the analysis is repeated on 500 samples drawn from a multivariate normal distribution with the correlations of the data (parametric bootstrap). At each level, this gives how often each number of dimensions is found, and how often each index falls in its empirical dimension (item stability). The bootstrap takes a few minutes, so it is cached, and recomputed when its code or data change.
+The stability of the main structure is estimated by bootstrap (Christensen & Golino, 2021): the analysis is repeated on 500 samples drawn from a multivariate normal distribution with the correlations of the data (parametric bootstrap). At each level, this gives how often each number of dimensions is found, and how often each index falls in its empirical dimension (item stability). The bootstrap is slow with this many indices, so it is cached, and recomputed when its code or data change.
 
 Only the indices kept after the [redundancy](#redundancy) step are entered, since it is their structure that is studied. The spectral and signal-quality features are left out: they are external markers of the dimensions (see [External markers](#external-markers)). Entered, they would also shape the structure according to how many of them there are (e.g., the ten band powers), and the relative powers, which sum to 1, would make the correlation matrix singular.
 
 When the lower order has a single dimension, there is no hierarchy, and EGAnet cannot bootstrap the hierarchical EGA (its plot of the hierarchy fails). The data are then bootstrapped with the EGA of the lower order alone (the same Louvain algorithm), and their single dimension is that of both levels.
 
 ```{r}
-main <- c(task = "EyesClosed", reference = "average") # Set beforehand, not from the results
+main <- c(task = "EyesClosed", reference = "csd") # Set beforehand, not from the results (the average reference until 2026-11-06)
 
 # Indices of one condition and reference, one row per participant (row names, to pair the conditions)
 condition_data <- function(condition, ref, vars = kept) {
@@ -536,7 +548,7 @@ all_agreement <- map_dbl(set_names(names(ega_levels)), \(l) {
 
 What the redundant indices would have changed: with all the `r length(indices)` indices, the hierarchical EGA (without bootstrap) finds `r all$lower_order$n.dim` lower-order and `r all$higher_order$n.dim` higher-order dimensions (`r ega_level(boot, "lower")$n_dim` and `r ega_level(boot, "higher")$n_dim` with the kept indices), and the agreement between their communities of the kept indices (adjusted Rand index; 1: the same partition of the indices; 0: no more agreement than by chance) is `r round(all_agreement[["lower"]], 2)` at the lower order and `r round(all_agreement[["higher"]], 2)` at the higher order.
 
-The main structure is drawn as a tree (@fig-ega): the indices are grouped into their lower-order communities, and these into the higher-order dimensions. The network of partial correlations between the indices, which EGAnet's plot draws, is left out: with this many indices it is unreadable, and the correlations are in the matrices above. The network loadings summarize it instead: how strongly each index is tied to its community, and each community to its higher-order dimension. The item stability of each index at both levels is in @fig-ega-stability.
+The main structure is drawn as a tree (@fig-ega): the indices are grouped into their lower-order communities, and these into the higher-order dimensions. The network of partial correlations between the indices, which EGAnet's plot draws, is left out: with this many indices it is unreadable, and the correlations are in the matrices above. The network loadings summarize it instead: how strongly each index is tied to its community, and each community to its higher-order dimension. The higher-order dimensions are linked by the correlations between their scores, since they need not be independent. The item stability of each index at both levels is in @fig-ega-stability.
 
 ```{r}
 #| label: ega-tree
@@ -545,10 +557,14 @@ hierarchical <- boot$EGA.type == "hierega"
 
 # Lower-order communities, ordered by higher-order dimension, with the loading of their score on it
 higher_loads <- if (hierarchical) net.loads(boot$EGA$higher_order, loading.method = "revised")$std
+# EGAnet's objects name the communities as text, zero-padded from 10 communities on ("01"): the
+# name among keys of each community number k
+community_key <- \(keys, k) keys[match(as.numeric(k), as.numeric(keys))]
+higher_key <- \(k) community_key(names(boot$EGA$higher_order$wc), k)
 main_communities <- tibble(community = as.character(sort(unique(ega_level(boot, "lower")$membership)))) |>
   mutate(
-    dimension = if (hierarchical) as.character(boot$EGA$higher_order$wc[community]) else "1",
-    loading = if (hierarchical) map2_dbl(community, dimension, \(k, d) higher_loads[k, d]) else NA
+    dimension = if (hierarchical) as.character(boot$EGA$higher_order$wc[higher_key(community)]) else "1",
+    loading = if (hierarchical) map2_dbl(community, dimension, \(k, d) higher_loads[community_key(rownames(higher_loads), k), d]) else NA
   ) |>
   arrange(as.numeric(dimension), as.numeric(community))
 
@@ -557,7 +573,7 @@ lower_loads <- net.loads(if (hierarchical) boot$EGA$lower_order else boot$EGA, l
 main_tree <- enframe(ega_level(boot, "lower")$membership, name = "index", value = "community") |>
   mutate(
     community = as.character(community),
-    loading = map2_dbl(index, community, \(i, k) lower_loads[i, k]),
+    loading = map2_dbl(index, community, \(i, k) lower_loads[i, community_key(colnames(lower_loads), k)]),
     lower = ega_level(boot, "lower")$stability[index],
     higher = if (hierarchical) ega_level(boot, "higher")$stability[index] else NA
   ) |>
@@ -566,11 +582,22 @@ main_tree <- enframe(ega_level(boot, "lower")$membership, name = "index", value 
 
 dimension_colors <- palette.colors(palette = "Okabe-Ito")[c(2, 6, 4, 8, 7, 3, 5)] # Colour-blind safe
 dimension_colors <- set_names(rep_len(dimension_colors, n_distinct(main_communities$dimension)), unique(main_communities$dimension))
+
+# Network scores (standardized, from the revised loadings) of the lower-order communities and of the
+# higher-order dimensions, in the main condition and reference (for the links of the tree and the external markers)
+lower_scores <- net.scores(
+  x_main, A = network.estimation(x_main, model = "glasso"), wc = ega_level(boot, "lower")$membership[kept], loading.method = "revised"
+)$scores$std.scores
+lower_scores <- lower_scores[, order(as.numeric(colnames(lower_scores))), drop = FALSE] # Numeric order ("2" before "10")
+higher_scores <- if (hierarchical) {
+  higher_data <- set_names(as.data.frame(lower_scores), higher_key(colnames(lower_scores))) # Named as in the higher-order network
+  net.scores(higher_data, A = boot$EGA$higher_order, loading.method = "revised")$scores$std.scores
+}
 ```
 
 ```{r}
 #| label: fig-ega
-#| fig-cap: "Hierarchical EGA of the indices in the main condition and reference. The indices (leaves) form the lower-order communities (numbered), which form the higher-order dimensions (H1, H2, …, colours; Higher order 1, 2, … in @fig-external). Branch width: standardized network loading (revised) of each index on its community, and of the score of each community on its higher-order dimension, by which the indices are ordered in their community; dashed: negative loadings (scored in the opposite direction to the others of the group). Leaf size: item stability at the lower order (proportion of bootstrap samples in which the index falls in its empirical community)."
+#| fig-cap: "Hierarchical EGA of the indices in the main condition and reference. The indices (leaves) form the lower-order communities (numbered), which form the higher-order dimensions (H1, H2, …, colours, as in @fig-external). Branch width: standardized network loading (revised) of each index on its community, and of the score of each community on its higher-order dimension, by which the indices are ordered in their community; dashed: negative loadings (scored in the opposite direction to the others of the group). Grey links between the higher-order dimensions: correlation (Pearson) between their scores, printed, with the same width scale (dashed: negative). Leaf size: item stability at the lower order (proportion of bootstrap samples in which the index falls in its empirical community)."
 #| fig-width: 9
 #| fig-height: 8
 
@@ -590,10 +617,58 @@ if (!hierarchical) { # Without hierarchy, the single community is the root
   nodes <- filter(nodes, level %in% c("lower", "index"))
   edges <- filter(edges, str_starts(from, "C"))
 }
+layout <- create_layout(tidygraph::tbl_graph(nodes, edges, node_key = "name"), layout = "dendrogram", circular = TRUE)
 
-tidygraph::tbl_graph(nodes, edges, node_key = "name") |>
-  ggraph(layout = "dendrogram", circular = TRUE) +
-  geom_edge_diagonal(aes(filter = is.na(loading)), colour = "grey75", edge_width = 0.4) +
+# Correlations between the scores of the higher-order dimensions, drawn between their nodes (instead of the
+# edges from the root, which carry no information) as quadratic Bézier curves, each bent to the left of its
+# anticlockwise direction (towards the centre)
+higher_nodes <- as_tibble(layout) |>
+  filter(level == "higher") |>
+  mutate(angle = atan2(y, x))
+higher_r <- if (hierarchical) cor(higher_scores)
+links <- if (nrow(higher_nodes) > 1) {
+  combn(nrow(higher_nodes), 2, simplify = FALSE) |>
+    imap(\(pair, i) {
+      if (diff(higher_nodes$angle[pair]) %% (2 * pi) > pi) pair <- rev(pair) # From a to b anticlockwise
+      a <- higher_nodes[pair[1], ]
+      b <- higher_nodes[pair[2], ]
+      control <- c(a$x + b$x, a$y + b$y) / 2 + 0.25 * c(a$y - b$y, b$x - a$x) # Left of a -> b
+      t <- (0:50) / 50
+      tibble(
+        link = i, r = higher_r[a$dimension, b$dimension], t = t,
+        x = (1 - t)^2 * a$x + 2 * (1 - t) * t * control[1] + t^2 * b$x,
+        y = (1 - t)^2 * a$y + 2 * (1 - t) * t * control[2] + t^2 * b$y
+      )
+    }) |>
+    bind_rows()
+} else {
+  tibble(link = integer(), r = numeric(), t = numeric(), x = numeric(), y = numeric())
+}
+
+# Label of each link, strongest first: the point of its middle part farthest from the higher-order nodes and
+# the labels already placed, up to 0.15 (enough room), beyond which the point nearest its middle
+taken <- select(higher_nodes, x, y)
+link_labels <- tibble()
+for (l in unique(links$link[order(-abs(links$r))])) {
+  best <- links |>
+    filter(link == l, between(t, 0.2, 0.8)) |>
+    mutate(room = map2_dbl(x, y, \(x, y) min(sqrt((taken$x - x)^2 + (taken$y - y)^2)))) |>
+    slice_max(pmin(room, 0.15) - 0.1 * abs(t - 0.5), n = 1, with_ties = FALSE)
+  link_labels <- bind_rows(link_labels, best)
+  taken <- bind_rows(taken, select(best, x, y))
+}
+
+ggraph(layout) +
+  geom_path( # Width as the loadings' (0.2 to 3 for 0 to 1)
+    aes(x, y, group = link, linewidth = 0.2 + 2.8 * abs(r), linetype = if_else(r < 0, "22", "solid")),
+    data = links, colour = "grey45", lineend = "round", inherit.aes = FALSE
+  ) +
+  geom_label(
+    aes(x, y, label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), data = link_labels,
+    size = 2.8, colour = "grey25", fill = "white", border.colour = NA, label.padding = unit(0.1, "lines"), inherit.aes = FALSE
+  ) +
+  scale_linewidth_identity() +
+  scale_linetype_identity() +
   geom_edge_diagonal(aes(
     filter = !is.na(loading), colour = dimension, edge_width = abs(loading),
     edge_linetype = factor(if_else(loading < 0, "Negative", "Positive"), levels = c("Positive", "Negative"))
@@ -675,14 +750,14 @@ invariance <- expand_grid(reference = names(references), task = c("EyesClosed", 
     loadings = map2(task, reference, \(condition, ref) {
       x <- condition_data(condition, ref)[rownames(x_main), ] # Same participants, in the same order
       set.seed(42)
-      null <- map(1:500, \(i) {
-        swap <- runif(nrow(x)) < 0.5 # Participants whose two conditions are swapped
+      swaps <- map(1:500, \(i) runif(nrow(x)) < 0.5) # Participants whose two conditions are swapped
+      null <- par_map(swaps, \(swap) {
         a <- x_main
         a[swap, ] <- x[swap, ]
         b <- x
         b[swap, ] <- x_main[swap, ]
         community_loadings(b) - community_loadings(a)
-      })
+      }, export = c("x", "x_main", "community_loadings", "structure"))
       loading <- community_loadings(x)
       tibble(
         index = names(structure), community = unname(structure), main_loading = unname(main_loadings), loading = unname(loading),
@@ -761,35 +836,42 @@ What does each dimension capture? The network score of each lower-order communit
 
 ```{r}
 #| label: fig-external
-#| fig-cap: "Correlations (Pearson) of the network scores of the lower-order communities of the main structure (labelled with their indices) and of its higher-order dimensions with the spectral and signal-quality features, in the main condition and reference."
-#| fig-width: 11
-#| fig-height: 5
-
-structure <- ega_level(boot, "lower")$membership[kept]
-lower_scores <- net.scores(x_main, A = network.estimation(x_main, model = "glasso"), wc = structure, loading.method = "revised")$scores$std.scores
-scores <- set_names(as.data.frame(lower_scores), \(k) paste0(k, ": ", map_chr(k, \(k) paste(short_name(names(structure)[structure == k]), collapse = ", "))))
-if (boot$EGA.type == "hierega") {
-  higher_scores <- net.scores(lower_scores, A = boot$EGA$higher_order, loading.method = "revised")$scores$std.scores
-  scores[paste("Higher order", seq_len(ncol(higher_scores)))] <- higher_scores
-}
+#| fig-cap: "Correlations (Pearson) of the network scores of the higher-order dimensions of the main structure (H1, H2, …) and of their lower-order communities (numbered, below their dimension), as in @fig-ega, with the spectral and signal-quality features, in the main condition and reference."
+#| fig-width: 9
+#| fig-height: !expr 1.6 + 0.3 * (nrow(main_communities) + hierarchical * n_distinct(main_communities$dimension))
 
 markers <- condition_data(main[["task"]], main[["reference"]], external)[rownames(x_main), ]
 
-cor(scores, markers, use = "pairwise.complete.obs") |>
-  as.data.frame() |>
-  rownames_to_column("Dimension") |>
-  pivot_longer(-Dimension, names_to = "feature", values_to = "r") |>
+# One row per score, grouped by higher-order dimension (panels): its score, then its lower-order communities,
+# named by their numbers (labels to be found once the structure is final)
+rows <- transmute(main_communities, dimension, label = community, score = map(community, \(k) lower_scores[, community_key(colnames(lower_scores), k)]))
+if (hierarchical) {
+  rows <- bind_rows(
+    tibble(dimension = unique(main_communities$dimension), label = paste0("H", dimension), score = map(dimension, \(d) higher_scores[, d])),
+    rows
+  ) |>
+    arrange(match(dimension, unique(main_communities$dimension)))
+}
+
+rows |>
+  mutate(r = map(score, \(s) enframe(cor(s, markers, use = "pairwise.complete.obs")[1, ], name = "feature", value = "r"))) |>
+  select(-score) |>
+  unnest(r) |>
   mutate(
-    Dimension = fct_rev(fct_inorder(Dimension)),
+    Dimension = fct_inorder(paste0("H", dimension)),
+    Score = fct_rev(fct_inorder(label)), # Top to bottom; the higher-order score first in each panel
     Feature = fct_inorder(short_name(feature)),
     Family = fct_inorder(c(Freqband = "Band power", Freqspec = "Spectral parameters", Quality = "Signal quality")[str_remove(feature, "_.*")])
   ) |>
-  ggplot(aes(x = Feature, y = Dimension, fill = r)) +
+  ggplot(aes(x = Feature, y = Score, fill = r)) +
   geom_tile(color = "white") +
   geom_text(aes(label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), size = 2.8) + # No leading zero
-  facet_grid(~Family, scales = "free_x", space = "free_x") +
+  facet_grid(rows = if (hierarchical) vars(Dimension), cols = vars(Family), scales = "free", space = "free") +
   scale_fill_gradient2(low = "#2196F3", mid = "white", high = "#F44336", limits = c(-1, 1)) +
   labs(x = NULL, y = NULL) +
   theme_modern() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 9),
+    strip.text.y = element_blank(), panel.spacing.y = unit(0.6, "lines") # The first row of each panel names it
+  )
 ```

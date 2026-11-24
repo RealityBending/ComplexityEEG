@@ -19,6 +19,7 @@
 # project directory, the defaults below apply:
 #   CEEG_ARGS   arguments of make_features.py (default: --dataset ds005385)
 #   CEEG_OUT    output directory (default: data/features/<dataset>)
+#   CEEG_EPOCHS cache of the clean epochs (--epochs-cache; default: none)
 
 PROJECT_DIR="${CEEG_USERS_DIR:-$SLURM_SUBMIT_DIR}"
 cd "$PROJECT_DIR" || exit 1
@@ -40,9 +41,11 @@ if [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then
 fi
 out=()
 [ -z "${CEEG_OUT:-}" ] || out=(--out "$CEEG_OUT")
+epochs=()
+[ -z "${CEEG_EPOCHS:-}" ] || epochs=(--epochs-cache "$CEEG_EPOCHS")
 
 # shellcheck disable=SC2086  # CEEG_ARGS is a list of arguments
-python -u analysis/make_features.py ${CEEG_ARGS:---dataset ds005385} "${out[@]}" "${shard[@]}" --n-jobs "${SLURM_CPUS_PER_TASK:-1}"
+python -u analysis/make_features.py ${CEEG_ARGS:---dataset ds005385} "${out[@]}" "${epochs[@]}" "${shard[@]}" --n-jobs "${SLURM_CPUS_PER_TASK:-1}"
 status=$?                       # propagate Python's exit status (sacct shows failures)
 # (A 'ChildProcessError: [Errno 10] No child processes' at exit is harmless: Python 3.13's
 # multiprocessing resource tracker, used by joblib, failing to clean up after itself.)

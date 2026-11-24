@@ -12,11 +12,12 @@ This study is a follow-up of [*The Structure of Chaos*](https://github.com/Domin
 
 1. **Identify suitable open-access datasets** *(in progress)*
 2. Preprocess the resting-state recordings and compute the complexity indices *(pilot on 60 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
-3. Estimate the structure of the indices with EGA and assess its stability *(pipeline: bootstrapped hierarchical EGA in one condition and reference, and its invariance in the others)*
+3. Choose the parameters of the complexity indices (Study 1) on a calibration sample (the first 108 participants), by rules written beforehand ([analysis/rules.md](analysis/rules.md))
+4. Estimate the structure of the indices with EGA and assess its stability (Study 2), on the other 500 participants *(pipeline: bootstrapped hierarchical EGA in one condition and reference, and its invariance in the others)*
 
 ## Usage
 
-The scripts are in [analysis/](analysis/) and are run from the repository root. The Python dependencies are `mne`, `autoreject`, `scikit-learn`, `pandas`, `joblib`, `fooof` (1.1.1) and `neurokit2`. The R dependencies are `tidyverse`, `easystats`, `lme4`, `ggdist`, `ggside`, `EGAnet` and `ggraph`.
+The scripts are in [analysis/](analysis/) and are run from the repository root. The Python dependencies are `mne`, `autoreject`, `scikit-learn`, `pandas`, `joblib`, `fooof` (1.1.1) and `neurokit2`. The R dependencies are `tidyverse`, `easystats`, `lme4`, `ggdist`, `ggside`, `EGAnet`, `ggraph` and `data.table`. The values of each window stay on the HPC; [analysis/summarise_windows.py](analysis/summarise_windows.py) reduces them to the summaries the reports read.
 
 ```bash
 # 1. Preprocess the recordings and extract features (streamed from OpenNeuro)
@@ -25,11 +26,14 @@ python analysis/make_features.py --dataset ds005385 --n-subjects 10 --session se
 # 2. Choose the parameters of the complexity indices
 quarto render analysis/1_parameters.qmd
 
-# 3. Time the complexity indices (on a local copy, downloaded with analysis/download_data.py), then analyse their structure
+# 3. Compare the indices between scalp locations
+quarto render analysis/2_location.qmd
+
+# 4. Time the complexity indices (on a local copy, downloaded with analysis/download_data.py), then analyse their structure
 python analysis/time_indices.py --bids data/ds005385 --n-recordings 2
-quarto render analysis/2_structure.qmd
+quarto render analysis/3_structure.qmd
 ```
 
-For the full datasets, the feature extraction runs on the University of Sussex HPC (Artemis) as array jobs, through [analysis/server/hpc](analysis/server/hpc) (e.g., `bash analysis/server/hpc run --dataset ds005385`).
+For the full datasets, the feature extraction runs on the University of Sussex HPC (Artemis) as array jobs, through [analysis/server/hpc](analysis/server/hpc) (e.g., `bash analysis/server/hpc run --dataset ds005385`, or `bash analysis/server/hpc passes ...` to split the feature functions into parallel passes that share the cached clean epochs of each recording).
 
 The workflow is summarised in a flowchart at the top of each report (source: [analysis/workflow.dot](analysis/workflow.dot)), which can be downloaded as SVG or PNG. The details of the pipeline and the review of candidate datasets are in [AGENTS.md](AGENTS.md).

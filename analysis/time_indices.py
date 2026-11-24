@@ -1,6 +1,6 @@
 """Computation time of the complexity indices, to choose between interchangeable ones.
 
-Times the indices of complexity_by_length() (the same calls, with the same settings) in the
+Times the indices of complexity_by_length() and complexity_added() (the same calls, with the same settings) in the
 windows of the chosen length and dimension (PARAMS["complexity"]), in the 10-20 channels of a few
 local recordings (average reference), one index, channel and window at a time, and saves the
 median time per window. Times depend on the machine, on what else runs on it and on NeuroKit2's
@@ -50,6 +50,7 @@ def main():
     length, m = settings["window_length"], settings["dimension"]
     tolerance = by_length["tolerances"][m][by_length["lengths"].index(length)]
     by_length.update(lengths=[length], dimensions=[m], index_dimensions=[m], tolerances={m: [tolerance]})
+    mf.PARAMS["tiers"]["lengths"] = []  # complexity_added() also computes the indices without dimension at these
 
     times = []  # (index, seconds), for the windows of the chosen length
     index_value = mf.index_value
@@ -63,7 +64,7 @@ def main():
     mf.index_value = timed
 
     # The functions with several outputs (e.g., RQA) are timed once per call, under their name
-    # (e.g., "RQAE"), which their outputs share in 2_structure.qmd
+    # (e.g., "RQAE"), which their outputs share in 3_structure.qmd
     index_values = mf.index_values
 
     def timed_values(function, outputs, *args):
@@ -80,7 +81,9 @@ def main():
         raw, reference = mf.load_raw(recording["path"], args.bids, entities.get("task"))
         epochs, _ = mf.preprocess(raw, reference)
         start = len(times)
-        mf.complexity_by_length(mf.rereference(epochs, "average"))
+        referenced = mf.rereference(epochs, "average")
+        mf.complexity_by_length(referenced)
+        mf.complexity_added(referenced)  # The indices added on 2026-11-05 (MFDFA again, timed with the other call)
         print(f"{recording['name']}: {len(times) - start} index values timed", flush=True)
 
     df = pd.DataFrame(times, columns=["index", "seconds"])

@@ -10,6 +10,12 @@
 #   ./hpc run [args...]        an array job (CEEG_SHARDS tasks) + a job combining
 #                              its results; args go to make_features.py
 #                              (default: --dataset ds005385)
+#   ./hpc passes '<functions>[:<mem>]' ... -- [args...]
+#                              function passes: an array caching the clean epochs,
+#                              then one array per pass (in parallel), then one
+#                              combine of all their functions (run and passes then
+#                              summarise the epoch-level file for pull)
+#   ./hpc summarise [name]     only that summary, of data/features/<name>/
 #   ./hpc smoke [args...]      a test run (1 participant, short partition) in its
 #                              own output dir, data/features/smoke_<date>
 #   ./hpc combine [args...]    only the combine job (after function passes with
@@ -21,7 +27,8 @@
 #   ./hpc log [key]            tail the newest logs (or those matching key)
 #   ./hpc ls                   the output dirs on the cluster
 #   ./hpc pull [name] [local]  copy data/features/<name>/ back (Dropbox-safe), into
-#                              data/features/<local>/ (default: the same name)
+#                              data/features/<local>/ (default: the same name),
+#                              without the epoch-level file (CEEG_PULL_EPOCHS=1)
 #   ./hpc cancel <jobid|all>   scancel
 #   ./hpc sh '<cmd>'           run a command on the login node
 #
@@ -67,6 +74,10 @@ SHARDS="${CEEG_SHARDS:-10}"
 CPUS="${CEEG_CPUS:-4}"
 MEM_PER_CPU="${CEEG_MEM_PER_CPU:-2G}"
 PARTITION="${CEEG_PARTITION:-general}"
+# The combine job holds the whole epoch-level table (~48 GB for 240 recordings at 1-16 s): by default the
+# array's shape for `run`, 4 x 12G for `passes`
+COMBINE_CPUS="${CEEG_COMBINE_CPUS:-}"
+COMBINE_MEM_PER_CPU="${CEEG_COMBINE_MEM_PER_CPU:-}"
 
 # Prefer Windows OpenSSH when present (Git Bash's ssh also works)
 if [ -x /c/Windows/System32/OpenSSH/ssh.exe ]; then
@@ -156,16 +167,56 @@ cmd_install() {
     '"
 }
 
+check_args() {
+  case "$1" in *,*) die "make_features.py arguments cannot contain commas (sbatch --export)" ;; esac
+  case "$1" in *--overwrite*) die "--overwrite would delete the other shards' results: use a new output dir (CEEG_OUT)" ;; esac
+}
+
+# The epochs cache of a dataset (make_features.py --epochs-cache), shared by its output dirs, so that
+# all the functions of a recording use the same clean epochs, whichever job or run computes them. It
+# lives on scratch (~25 MB per recording) and is refused if the preprocessing parameters change
+# (then set CEEG_EPOCHS to another dir).
+dataset_of() {
+  local dataset
+  dataset="$(printf '%s\n' "$1" | sed -n 's/.*--dataset[ =]\([^ ]*\).*/\1/p')"
+  echo "${dataset:-ds005385}"
+}
+
+epochs_dir() {
+  echo "${CEEG_EPOCHS:-${SCRATCH_DIR}/epochs/$(dataset_of "$1")}"
+}
+
+# sbatch command (in the remote script) of the summary of a run's epoch-level file (summarise.slurm,
+# summarise_windows.py), so that `pull` brings back features_windows.csv.gz instead of it:
+# <out> <make_features.py args> [sbatch options...]
+summary_job() {
+  local out="${1:-data/features/$(dataset_of "$2")}"; shift 2
+  local exports="ALL,CEEG_USERS_DIR=${USERS_DIR},CEEG_PY_MODULE=${PY_MODULE},CEEG_EB_MODULES=${EB_MODULES},CEEG_VENV=${VENV},CEEG_OUT=${out}"
+  echo "sbatch --parsable --chdir='${USERS_DIR}' --partition='${PARTITION}' --cpus-per-task=1 --mem-per-cpu=8G \
+    --mail-user='${MAIL_USER}' --export='${exports}' --job-name='ceeg_summarise' $* \
+    --output='${SCRATCH_DIR}/summarise_%j.out' --error='${SCRATCH_DIR}/summarise_%j.err' analysis/server/summarise.slurm"
+}
+
+# sbatch command (in the remote script) of a job of features.slurm, with its logs named after <tag>:
+# <tag> <cpus> <mem per CPU> <make_features.py args> <out> <array: 0-N or ''> [sbatch options...]
+job() {
+  local tag="$1" cpus="$2" mem="$3" args="$4" out="$5" array="$6"; shift 6
+  local exports="ALL,CEEG_USERS_DIR=${USERS_DIR},CEEG_PY_MODULE=${PY_MODULE},CEEG_EB_MODULES=${EB_MODULES},CEEG_VENV=${VENV},CEEG_OUT=${out},CEEG_EPOCHS=$(epochs_dir "$args"),CEEG_ARGS=${args}"
+  local logs="${SCRATCH_DIR}/${tag}_%j"
+  [ -z "$array" ] || logs="${SCRATCH_DIR}/${tag}_%A_%a"
+  echo "sbatch --parsable --chdir='${USERS_DIR}' --partition='${PARTITION}' --cpus-per-task=${cpus} --mem-per-cpu='${mem}' \
+    --mail-user='${MAIL_USER}' --export='${exports}' --job-name='ceeg_${tag}' ${array:+--array=${array}} $* \
+    --output='${logs}.out' --error='${logs}.err' analysis/server/features.slurm"
+}
+
 # An array job (one shard per task) and, after it, a job combining the shards. Both are
 # sent through one SSH connection; arguments go to make_features.py.
 submit() {
   local tag="$1" shards="$2" cpus="$3" partition="$4" out="$5"; shift 5
   local args="${*:---dataset ds005385}"
-  case "$args" in *,*) die "make_features.py arguments cannot contain commas (sbatch --export)" ;; esac
-  case "$args" in *--overwrite*) die "--overwrite would delete the other shards' results: use a new output dir (CEEG_OUT)" ;; esac
+  check_args "$args"
   require_link
-  local exports="ALL,CEEG_USERS_DIR=${USERS_DIR},CEEG_PY_MODULE=${PY_MODULE},CEEG_EB_MODULES=${EB_MODULES},CEEG_VENV=${VENV},CEEG_OUT=${out},CEEG_ARGS=${args}"
-  local common="--chdir='${USERS_DIR}' --partition='${partition}' --cpus-per-task=${cpus} --mem-per-cpu='${MEM_PER_CPU}' --mail-user='${MAIL_USER}' --export='${exports}'"
+  PARTITION="$partition"
   # CEEG_AFTER=<jobid>[:<jobid>...] starts the first job once these have ended (e.g., a
   # combine after the combine jobs of function passes run in parallel)
   local after="${CEEG_AFTER:+--dependency=afterany:${CEEG_AFTER}}"
@@ -173,9 +224,7 @@ submit() {
   local array_cmd="" dependency="$after"
   if [ "$shards" -gt 0 ]; then
     info "submitting ${tag}: ${shards} shards x ${cpus} CPUs on ${partition}, then combine (make_features.py ${args}${out:+ --out ${out}})"
-    array_cmd="array=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}' --array=0-$((shards - 1)) ${after} \
-      --output='${SCRATCH_DIR}/${tag}_%A_%a.out' --error='${SCRATCH_DIR}/${tag}_%A_%a.err' \
-      analysis/server/features.slurm) || { echo 'SUBMIT FAILED (array)'; exit 1; }
+    array_cmd="array=\$($(job "$tag" "$cpus" "$MEM_PER_CPU" "$args" "$out" "0-$((shards - 1))" "$after")) || { echo 'SUBMIT FAILED (array)'; exit 1; }
     echo \"  array:   \$array\""
     dependency="--dependency=afterany:\$array"
   else
@@ -183,14 +232,70 @@ submit() {
   fi
   remote "mkdir -p '${SCRATCH_DIR}' && cd '${USERS_DIR}' || exit 1
     ${array_cmd}
-    combine=\$(sbatch --parsable ${common} --job-name='ceeg_${tag}_combine' ${dependency} \
-      --output='${SCRATCH_DIR}/${tag}_combine_%j.out' --error='${SCRATCH_DIR}/${tag}_combine_%j.err' \
-      analysis/server/features.slurm) || { echo 'SUBMIT FAILED (combine)'; exit 1; }
-    echo \"  combine: \$combine${dependency:+ (after ${CEEG_AFTER:-the array})}\""
+    combine=\$($(job "${tag}_combine" "${COMBINE_CPUS:-$cpus}" "${COMBINE_MEM_PER_CPU:-$MEM_PER_CPU}" "$args" "$out" "" "$dependency")) || { echo 'SUBMIT FAILED (combine)'; exit 1; }
+    echo \"  combine: \$combine${dependency:+ (after ${CEEG_AFTER:-the array})}\"
+    summary=\$($(summary_job "$out" "$args" "--dependency=afterok:\$combine")) || { echo 'SUBMIT FAILED (summary)'; exit 1; }
+    echo \"  summary: \$summary (after the combine)\""
 }
 
 cmd_run() {
   submit features "$SHARDS" "$CPUS" "$PARTITION" "${CEEG_OUT:-}" "$@"
+}
+
+# Function passes, so that no job holds all the functions of a recording (up to ~8 h of CPU for the
+# calibration, the wall of `general`): an array that only preprocesses the recordings and caches
+# their clean epochs, then one array per pass, in parallel, each after it (reading the cached epochs),
+# then one combine of all their functions after all the passes (the passes have no combine of their
+# own: each would write a features.csv of its functions only). Each pass is one argument, its
+# functions space-separated, with an optional memory per CPU after a colon; make_features.py's
+# arguments come after --. E.g., with one recording per task:
+#   CEEG_SHARDS=192 CEEG_CPUS=1 CEEG_MEM_PER_CPU=4G ./hpc passes 'complexity_by_length' 'embedding_tiers:8G' \
+#     'band_power spectral_parameters' -- --dataset ds005385 --n-subjects 108 --session ses-1
+cmd_passes() {
+  local passes=()
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do passes+=("$1"); shift; done
+  [ "${1:-}" != "--" ] || shift
+  [ ${#passes[@]} -gt 0 ] || die "usage: ./hpc passes '<functions>[:<mem>]' ... -- [make_features.py args]"
+  local args="${*:---dataset ds005385}" out="${CEEG_OUT:-}"
+  check_args "$args"
+  require_link
+  local union="" pass
+  for pass in "${passes[@]}"; do union="${union} ${pass%%:*}"; done
+  union="$(echo $union)"  # One space between functions
+  local after="${CEEG_AFTER:+--dependency=afterany:${CEEG_AFTER}}" shards="0-$((SHARDS - 1))"
+  info "submitting ${#passes[@]} passes of ${SHARDS} shards x ${CPUS} CPUs on ${PARTITION}, after an array caching the clean epochs in $(epochs_dir "$args"), then combine (make_features.py ${args}${out:+ --out ${out}})"
+  local script="array=\$($(job preprocess "$CPUS" "$MEM_PER_CPU" "$args --features ${union} --preprocess-only" "$out" "$shards" "$after")) || { echo 'SUBMIT FAILED (preprocess)'; exit 1; }
+    echo \"  preprocess: \$array\"
+    passes=''"
+  local k=0 functions mem
+  for pass in "${passes[@]}"; do
+    k=$((k + 1))
+    functions="${pass%%:*}"
+    mem="$MEM_PER_CPU"
+    case "$pass" in *:*) mem="${pass#*:}" ;; esac
+    printf '    pass %d: %s (%s per CPU)\n' "$k" "$functions" "$mem"
+    script="${script}
+    id=\$($(job "pass${k}" "$CPUS" "$mem" "$args --features ${functions}" "$out" "$shards" "--dependency=afterany:\$array")) || { echo 'SUBMIT FAILED (pass ${k})'; exit 1; }
+    echo \"  pass ${k}:     \$id\"
+    passes=\"\$passes:\$id\""
+  done
+  remote "mkdir -p '${SCRATCH_DIR}' && cd '${USERS_DIR}' || exit 1
+    ${script}
+    combine=\$($(job passes_combine "${COMBINE_CPUS:-4}" "${COMBINE_MEM_PER_CPU:-12G}" "$args --features ${union}" "$out" "" "--dependency=afterany\$passes")) || { echo 'SUBMIT FAILED (combine)'; exit 1; }
+    echo \"  combine:    \$combine (after the passes)\"
+    summary=\$($(summary_job "$out" "$args" "--dependency=afterok:\$combine")) || { echo 'SUBMIT FAILED (summary)'; exit 1; }
+    echo \"  summary:    \$summary (after the combine)\""
+}
+
+# The summary of a run's epoch-level file alone (e.g., for a run made before it existed):
+# ./hpc summarise [<name>] (data/features/<name>, default ds005385), after CEEG_AFTER if set
+cmd_summarise() {
+  require_link
+  local out="data/features/${1:-ds005385}"
+  info "submitting the summary of ${out}/features_epochs.csv.gz${CEEG_AFTER:+ after ${CEEG_AFTER}}"
+  remote "mkdir -p '${SCRATCH_DIR}' && cd '${USERS_DIR}' || exit 1
+    summary=\$($(summary_job "$out" "" "${CEEG_AFTER:+--dependency=afterany:${CEEG_AFTER}}")) || { echo 'SUBMIT FAILED (summary)'; exit 1; }
+    echo \"  summary: \$summary\""
 }
 
 cmd_combine() {
@@ -250,7 +355,10 @@ cmd_pull() {
   local name="${1:-ds005385}" local_name="${2:-${1:-ds005385}}"  # e.g., a rerun into a new dir
   local src="${USERS_DIR}/data/features/${name}" dest="${REPO}/data/features/${local_name}"
   local stage="${TMPDIR:-/tmp}/ceeg_pull_$$"
-  local files="features.csv features_epochs.csv.gz qc.csv params.json"
+  # The summary of the epoch-level file (summarise.slurm) rather than the file itself, which stays on
+  # the cluster (several GB) unless CEEG_PULL_EPOCHS=1
+  local files="features.csv features_windows.csv.gz qc.csv params.json"
+  [ "${CEEG_PULL_EPOCHS:-0}" = 0 ] || files="${files} features_epochs.csv.gz"
   mkdir -p "$stage" "$dest"
 
   local sizes
@@ -311,6 +419,8 @@ case "${1:-}" in
   push)     shift; cmd_push "$@" ;;
   install)  shift; cmd_install "$@" ;;
   run)      shift; cmd_run "$@" ;;
+  passes)   shift; cmd_passes "$@" ;;
+  summarise) shift; cmd_summarise "$@" ;;
   smoke)    shift; cmd_smoke "$@" ;;
   combine)  shift; cmd_combine "$@" ;;
   queue)    shift; cmd_queue "$@" ;;
@@ -320,5 +430,5 @@ case "${1:-}" in
   pull)     shift; cmd_pull "$@" ;;
   cancel)   shift; cmd_cancel "$@" ;;
   sh)       shift; cmd_sh "$@" ;;
-  *) sed -n '3,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '3,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac

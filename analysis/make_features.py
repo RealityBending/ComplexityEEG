@@ -9,9 +9,11 @@ current source density), and features are computed for each channel.
 By default, the recordings are streamed from OpenNeuro: each one is downloaded to a
 temporary folder, processed and deleted, so that the dataset is never stored locally.
 Use --bids to process a local copy instead. The results of each recording are cached
-(in <out>/recordings/, one file per feature), so that an interrupted run resumes where it
-stopped and a new feature is computed alone. On the HPC, --shard splits the recordings
-across the tasks of an array job (see analysis/server/).
+(in <out>/recordings/, one file per feature, saved as soon as it is computed), so that an
+interrupted run resumes where it stopped and a new feature is computed alone. On the HPC,
+--shard splits the recordings across the tasks of an array job, and --epochs-cache keeps
+the clean epochs of each recording, so that jobs computing different features of a
+recording use the same epochs (see analysis/server/).
 
 Outputs (in --out, by default data/features/<dataset>):
 - features.csv: one row per recording x reference x channel, one column per feature
@@ -29,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import tempfile
 import time
 import warnings
@@ -113,6 +116,14 @@ PARAMS = {
         # Largest Lyapunov exponent: NeuroKit2's default method ("makowski") is undefined in most EEG windows (62% of 8-s
         # windows), as the divergence curve levels off within 2-4 samples, leaving no linear part to fit
         "lle_method": "rosenstein1993",
+        # Indices added on 2026-11-05 (complexity_added(), see indices.md): the functions audited in NeuroKit2 cd5d9c1 and
+        # a8fa749, and the indices of the parsimonious selection of Makowski et al. (2022) not computed yet. Settings that
+        # would otherwise change with the window length are fixed, as for DFA: the bin sizes of SDA (powers of 2 that
+        # leave at least 8 bins in 1-s windows; NeuroKit2's default goes up to half the signal), and the scales of
+        # multiscale weighted permutation entropy (those of MSEn), with its dimension of 2022 (NeuroKit2's default).
+        # The corrected conditional entropy keeps NeuroKit2's defaults: patterns of up to 10 samples, 6 levels
+        "sda_scales": [1, 2, 4, 8, 16],
+        "mswpen_dimension": 3,
     },
     "by_length": {  # how the parameters (embedding_by_length()) and the indices (complexity_by_length()) depend on length
         # s, of consecutive clean epochs: the same for both, as the parameters must match the length. 16 s is the reference
@@ -131,6 +142,89 @@ PARAMS = {
         # usual 0.2 SD, a heuristic, is no longer computed for comparison (LengthR02_ columns until the run of 2026-11-04)
         "tolerances": {4: [0.75, 0.66, 0.58, 0.54, 0.50, 0.47, 0.43], 5: [0.94, 0.84, 0.74, 0.70, 0.66, 0.62, 0.58]},
     },
+    # Tiers of indices (2026-11-05): against 16-s windows, the indices fall in three tiers by the length from which they
+    # order the participants as the longest windows do (short: 1-2 s; medium: 4-8 s; long: 12 s or more, or never: the
+    # indices that estimate a distribution), and the plateau of the false-neighbour curves moves with the length (m = 3
+    # at 1 s, 4 at 2-8 s, 5 from 12 s on). Each tier is to be computed at its own length, with the parameters of that
+    # length, estimated from the signal (never chosen from the behaviour of the indices, which would be circular).
+    # Stage 1 (embedding_tiers(), complexity_tiers()): the parameters at longer lengths, for the long tier, and the
+    # tolerance of m = 3 at 1 s; and the indices that need no dimension or tolerance at the longer lengths. Stage 2
+    # (complexity_long_tier(), 2026-11-05): the tiers are computed in windows of 2, 8 and 16 s (the user's decision:
+    # the length where all the indices of the short and medium tiers converge, and, for the long tier, which has no
+    # convergence length (it moves with the reference: 24 and 32 s), a convention that keeps its reliability and
+    # most of the recording). The plateau is at m = 4 at 2 and 8 s, whose indices are in complexity_by_length(), and
+    # at m = 5 at 16 s, so stage 2 is the indices of the long tier that use the embedding, with m = 5 at 16 s.
+    # Read only by these functions
+    "tiers": {
+        # s: a 3-min recording gives a median of 7 and 5 windows (1-7 and 1-5; 18 of 240 recordings have fewer than 3 at
+        # 32 s), so longer windows would leave too few
+        "lengths": [24, 32],
+        "dimensions": [4, 5, 6],  # tolerance at the longer lengths: the plateau, at m = 5 in 76% of the channels at 16 s, may move on
+        "short_length": 1,  # s, where the plateau starts at m = 3 (97% of the channels), whose tolerance is not estimated by embedding_by_length()
+        "short_dimension": 3,
+        # Stage 2: the long tier at 16 s, with the start of the plateau there (m = 5 in 76% of the channels, 92% of the
+        # recording-average curves; its optimal tolerance, 0.60 SD, is used by none of these indices). Its indices that
+        # use the embedding (the others, e.g. differential entropy, take no dimension, and are in complexity_by_length())
+        "long_length": 16,
+        "long_dimension": 5,
+        "long_indices": ["CD", "DistrEn"],
+    },
+    # The complexity indices of the study (tier_short(), tier_medium(), tier_long(), 2026-11-05): each index at the
+    # length of its tier, with the delay (embedding.dimension_delay), dimension and tolerance estimated at that length
+    # (the start of the plateau of the false-neighbour curves, the median maximum of approximate entropy; 60
+    # participants), in all channels. The tiers are those of 2_location.qmd: the first length from which the index
+    # orders the participants as 16-s windows do (rho >= 0.95 with all references, from that length on, with m = 4),
+    # at 1-2 s (short), 4-8 s (medium) or later or never (long). The tolerance is only used by sample, approximate
+    # and Kolmogorov entropy (all medium), and the dimension by the indices of the embedding. An output of RQA or
+    # MFDFA (e.g., RQAE_Determinism) is in the tier of its own convergence
+    "tier_indices": {
+        "short": {
+            "length": 2,
+            "dimension": 4,  # 100% of the channels
+            "tolerance": 0.67,
+            "indices": [
+                "AttEn", "BubbEn", "CJS", "DFA", "FC", "FI", "HFD", "Hjorth", "HjorthMobility", "Hurst", "IncrEn", "KFD",
+                "LL", "LLE", "LZC", "MFDFA_Mean", "MFDFA_Peak", "MIG", "MSWPEn", "NCCE", "NLD", "PFD", "PLZC", "PSDFD",
+                "PermEn", "PhasEn", "RQAE_DiagRec", "RQAE_Determinism", "RQAE_Divergence", "RQAE_L", "RQAE_Laminarity",
+                "RQAE_TrappingTime", "RQAE_W", "RR", "RangEn", "RatEn", "SDA", "SFD", "SVDEn", "WPEn",
+            ],
+        },
+        "medium": {
+            "length": 8,
+            "dimension": 4,  # 93% of the channels
+            "tolerance": 0.51,
+            "indices": [
+                "AngEn", "ApEn", "AvEn", "CCE", "CPEn", "CWPEn", "CoSiEn", "DT", "DispEn", "K2En", "KLEn",
+                "MFDFA_Asymmetry", "MFDFA_Increment", "MFDFA_Width", "MSEn", "MSEnR", "RQAE_VMax", "RQAE_WEn", "SampEn", "SlopEn", "SpEn", "SyDyEn",
+            ],
+        },
+        "long": {
+            "length": 16,
+            "dimension": 5,  # 76% of the channels, 92% of the recording-average curves
+            "tolerance": 0.60,
+            "indices": [
+                "CD", "CREn", "DiffEn", "DistrEn", "EnofEn", "FSI", "GridEn", "MFDFA_Fluctuation", "MFDFA_Max", "PowEn",
+                "RotAsym", "Trev", "UDB", "WE",
+            ],
+        },
+    },
+}
+
+# Type of each complexity index (NeuroKit2's families), the prefix of its column (<Type>_<index>[_<output>]), as
+# index_types in 3_structure.qmd. The outputs of RQA and MFDFA take the type of their function
+INDEX_TYPES = {
+    **dict.fromkeys(
+        ["SampEn", "ApEn", "K2En", "PermEn", "WPEn", "CPEn", "BubbEn", "IncrEn", "DispEn", "SyDyEn", "SlopEn", "SVDEn",
+         "CoSiEn", "RangEn", "KLEn", "DistrEn", "AngEn", "PhasEn", "GridEn", "DiffEn", "PowEn", "CREn", "SpEn", "AttEn",
+         "RatEn", "EnofEn", "AvEn", "MSEn", "MSEnR", "CWPEn", "WE", "CCE", "NCCE", "MSWPEn"],
+        "Entropy",
+    ),
+    **dict.fromkeys(["FI", "FSI", "MIG", "FC"], "Information"),
+    **dict.fromkeys(["CD", "HFD", "KFD", "PFD", "DFA", "MFDFA", "Hurst", "SDA", "PSDFD", "NLD", "LL", "SFD"], "Fractal"),
+    **dict.fromkeys(
+        ["LZC", "Hjorth", "HjorthMobility", "LLE", "RQAE", "PLZC", "CJS", "RR", "DT", "Trev", "UDB", "RotAsym"],
+        "Complexity",
+    ),
 }
 
 BANDS = {"Delta": (1, 4), "Theta": (4, 8), "Alpha": (8, 13), "Beta": (13, 30), "Gamma": (30, 45)}
@@ -531,49 +625,73 @@ def embedding_by_length(epochs):
     the size of features.csv). This is slow, so only the channels of the 10-20 system are used
     (about 15 min of CPU per reference, half of it for the dimension and the delay).
     """
-    settings = PARAMS["embedding"]
     by_length = PARAMS["by_length"]
-    epochs = epochs.copy().pick([ch for ch in by_length["channels"] if ch in epochs.ch_names])
+    return embedding_at_lengths(epochs, by_length["lengths"], by_length["dimensions"])
+
+
+def embedding_at_lengths(epochs, lengths, dimensions, delay_and_dimension=True):
+    """The parameters of embedding_by_length() at the given lengths, with the tolerance of the
+    given dimensions, in the channels of the 10-20 system. Without delay_and_dimension, only the
+    tolerance (and neither QC_Windows_<length>s), e.g., for another dimension at a length that
+    embedding_by_length() already covers."""
+    settings = PARAMS["embedding"]
+    epochs = epochs.copy().pick([ch for ch in PARAMS["by_length"]["channels"] if ch in epochs.ch_names])
     r_range = np.array(PARAMS["complexity"]["tolerance_values"])
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
     delay_name = f"Delay_{settings['delay_method'].capitalize()}"
     out = {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # including the median of windows without an estimate
-        for length in by_length["lengths"]:
+        for length in lengths:
             starts, n = window_starts(epochs, length)
             delays = np.full((len(starts), data.shape[1]), np.nan)
-            dimensions = delays.copy()
+            fnn_dimensions = delays.copy()
             curves = np.full((*delays.shape, settings["dimension_max"]), np.nan)
-            tolerances = {m: delays.copy() for m in by_length["dimensions"]}
-            apen = {m: np.full((*delays.shape, len(r_range)), np.nan) for m in by_length["dimensions"]}
+            tolerances = {m: delays.copy() for m in dimensions}
+            apen = {m: np.full((*delays.shape, len(r_range)), np.nan) for m in dimensions}
             for i, start in enumerate(starts):
                 for j, signal in enumerate(window(data, start, n)):
-                    delays[i, j], _ = estimate(
-                        nk.complexity_delay, signal, delay_max=settings["delay_max"], method=settings["delay_method"], silent=True
-                    )
-                    dimensions[i, j], info = estimate(
-                        nk.complexity_dimension,
-                        signal,
-                        delay=settings["dimension_delay"],
-                        dimension_max=settings["dimension_max"],
-                        method="fnn",
-                    )
-                    curves[i, j] = info.get("f3", np.nan)
-                    scores = apen_curves(signal, settings["dimension_delay"], by_length["dimensions"], r_range)
-                    for m in by_length["dimensions"]:
+                    if delay_and_dimension:
+                        delays[i, j], _ = estimate(
+                            nk.complexity_delay, signal, delay_max=settings["delay_max"], method=settings["delay_method"], silent=True
+                        )
+                        fnn_dimensions[i, j], info = estimate(
+                            nk.complexity_dimension,
+                            signal,
+                            delay=settings["dimension_delay"],
+                            dimension_max=settings["dimension_max"],
+                            method="fnn",
+                        )
+                        curves[i, j] = info.get("f3", np.nan)
+                    scores = apen_curves(signal, settings["dimension_delay"], dimensions, r_range)
+                    for m in dimensions:
                         tolerances[m][i, j] = apen_maximum(r_range, scores[m])
                         apen[m][i, j] = scores[m]
-            out[f"{delay_name}_{length}s"] = np.nanmedian(delays, axis=0)
-            out[f"Dimension_FNN_{length}s"] = np.nanmedian(dimensions, axis=0)
-            out[f"QC_Windows_{length}s"] = len(starts)
-            out.update({f"QC_FNN_{length}s_m{m}": v for m, v in enumerate(np.nanmedian(curves, axis=0).T, start=1)})
-            for m in by_length["dimensions"]:
+            if delay_and_dimension:
+                out[f"{delay_name}_{length}s"] = np.nanmedian(delays, axis=0)
+                out[f"Dimension_FNN_{length}s"] = np.nanmedian(fnn_dimensions, axis=0)
+                out[f"QC_Windows_{length}s"] = len(starts)
+                out.update({f"QC_FNN_{length}s_m{m}": v for m, v in enumerate(np.nanmedian(curves, axis=0).T, start=1)})
+            for m in dimensions:
                 out[f"Tolerance_MaxApEn_m{m}_{length}s"] = np.nanmedian(tolerances[m], axis=0)
                 out[f"QC_ApEnMax_m{m}_{length}s"] = np.nanmedian(np.nanmax(apen[m], axis=2), axis=0)
                 curve = np.nanmedian(apen[m], axis=0).round(4)  # (channels, tolerances)
                 out.update({f"QC_ApEn_m{m}_{length}s_r{round(r * 100)}": v for r, v in zip(r_range, curve.T)})
     return pd.DataFrame(out, index=pd.Index(epochs.ch_names, name="channel"))
+
+
+def embedding_tiers(epochs):
+    """Stage 1 of the tiers (PARAMS["tiers"]): the parameters of embedding_by_length() at the
+    longer lengths of the long tier (delay, false-neighbour curve, and the tolerance of each
+    dimension in tiers["dimensions"]), and the tolerance of the dimension of the plateau at the
+    short length (m = 3 at 1 s), which embedding_by_length() does not estimate. The columns are
+    named as those of embedding_by_length(). Slow (the longest windows), like it: about as long
+    as embedding_by_length() at 1-16 s (estimated: its cost per recording grows with the sum of
+    the lengths, 56 s against 49 s, and the tolerance of a third dimension adds little)."""
+    tiers = PARAMS["tiers"]
+    long = embedding_at_lengths(epochs, tiers["lengths"], tiers["dimensions"])
+    short = embedding_at_lengths(epochs, [tiers["short_length"]], [tiers["short_dimension"]], delay_and_dimension=False)
+    return pd.concat([long, short], axis=1)
 
 
 def index_value(function, *args):
@@ -660,8 +778,18 @@ def complexity_by_length(epochs):
     vectors (e.g., RQA, angular and range entropy, the correlation dimension, sample and
     approximate entropy), whose cost per recording grows with the window length.
     """
-    settings, by_length = PARAMS["complexity"], PARAMS["by_length"]
-    epochs = epochs.copy().pick([ch for ch in by_length["channels"] if ch in epochs.ch_names])
+    by_length = PARAMS["by_length"]
+    parameters = {  # (dimension, tolerance) of the indices of the embedding at each length
+        length: [(m, by_length["tolerances"][m][k]) for m in by_length["index_dimensions"]] for k, length in enumerate(by_length["lengths"])
+    }
+    return complexity_in_windows(epochs, parameters)
+
+
+def complexity_indices():
+    """The complexity indices of complexity_by_length(), by what they take, as functions of a
+    standardized window: (tolerant, embedded, others, embedded_outputs, other_outputs, outputs).
+    Keep one index per line ('"<name>": lambda ...'), which time_indices.py reads."""
+    settings = PARAMS["complexity"]
     delay = PARAMS["embedding"]["dimension_delay"]
     dfa_scales = np.unique(np.geomspace(*settings["dfa_scales"], 8).astype(int))
     tolerant = {  # Indices that also take a tolerance (in SD, as the windows have an SD of 1): function(signal, dimension, r)
@@ -718,37 +846,188 @@ def complexity_by_length(epochs):
     }
     # Functions with several outputs (one call for all): function(signal[, dimension]) -> {output: value}, in
     # columns Length_<name>_<output>[_m<dimension>]_<length>s. RQA is computed at a recurrence rate of 1% (the
-    # default tolerance), so that both distances have the same density of recurrences: the Euclidean (the default),
-    # and the Chebyshev distance of sample, approximate and Kolmogorov entropy, with which a recurrence at m + 1 is
-    # a recurrence at m that recurs again one delay later along its diagonal (a match of sample entropy)
+    # default tolerance), with the Euclidean distance (the default). The Chebyshev distance of sample, approximate
+    # and Kolmogorov entropy (RQAC, until 2026-11-06), with which a recurrence at m + 1 is a match of sample
+    # entropy, gave the same indices (rho = 0.99-1.00 across windows but VMax and the divergence, 0.90-0.94, and
+    # the same convergence and reliability within 0.01 with 60 participants), so it was dropped (indices.md)
     embedded_outputs = {
         "RQAE": lambda x, m: nk.complexity_rqa(x, delay=delay, dimension=m, distance="euclidean")[0].iloc[0],
-        "RQAC": lambda x, m: nk.complexity_rqa(x, delay=delay, dimension=m, distance="chebyshev")[0].iloc[0],
     }
     other_outputs = {
         "MFDFA": lambda x: nk.fractal_dfa(x, scale=dfa_scales, multifractal=True)[0].iloc[0],  # the scales of DFA
     }
-    outputs = {"RQAE": RQA_OUTPUTS, "RQAC": RQA_OUTPUTS, "MFDFA": MFDFA_OUTPUTS}
+    outputs = {"RQAE": RQA_OUTPUTS, "MFDFA": MFDFA_OUTPUTS}
+    return tolerant, embedded, others, embedded_outputs, other_outputs, outputs
+
+
+def complexity_in_windows(epochs, parameters, unembedded=True, indices=None, all_channels=False):
+    """The complexity indices in all the windows of each length (the keys of `parameters`), in the
+    channels of the 10-20 system (or all, with all_channels): the indices of the embedding with
+    each (dimension, tolerance) in parameters[length] (the tolerance is only used by sample,
+    approximate and Kolmogorov entropy), and, with unembedded, those that take no dimension (with
+    the fixed delay for phase and grid entropy). Epoch-level: one row per channel and window
+    (indexed by its first epoch), with columns Length_<index>[_<output>][_m<dimension>]_<length>s
+    (see complexity_by_length()). `indices`: those of complexity_indices() (default), of
+    added_indices(), or a selection of them (selected_indices())."""
+    tolerant, embedded, others, embedded_outputs, other_outputs, outputs = indices or complexity_indices()
+    if not all_channels:
+        epochs = epochs.copy().pick([ch for ch in PARAMS["by_length"]["channels"] if ch in epochs.ch_names])
     data = epochs.get_data()  # (n_epochs, n_channels, n_times)
     rows = {}  # (channel, first epoch): values of the windows of all lengths starting there
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        for k, length in enumerate(by_length["lengths"]):
+        for length, dimensions in parameters.items():
             starts, n = window_starts(epochs, length)
             for start in starts:
                 for channel, x in zip(epochs.ch_names, window(data, start, n)):
                     row = rows.setdefault((channel, window_epoch(epochs, start)), {})
-                    row.update({f"Length_{name}_{length}s": index_value(f, x) for name, f in others.items()})
-                    for name, f in other_outputs.items():
-                        row.update({f"Length_{name}_{o}_{length}s": v for o, v in index_values(f, outputs[name], x).items()})
-                    for m in by_length["index_dimensions"]:
-                        r = by_length["tolerances"][m][k]
+                    if unembedded:
+                        row.update({f"Length_{name}_{length}s": index_value(f, x) for name, f in others.items()})
+                        for name, f in other_outputs.items():
+                            row.update({f"Length_{name}_{o}_{length}s": v for o, v in index_values(f, outputs[name], x).items()})
+                    for m, r in dimensions:
                         row.update({f"Length_{name}_m{m}_{length}s": index_value(f, x, m, r) for name, f in tolerant.items()})
                         row.update({f"Length_{name}_m{m}_{length}s": index_value(f, x, m) for name, f in embedded.items()})
                         for name, f in embedded_outputs.items():
                             values = index_values(f, outputs[name], x, m)
                             row.update({f"Length_{name}_{o}_m{m}_{length}s": v for o, v in values.items()})
     return pd.DataFrame([{"channel": c, "epoch": e, **v} for (c, e), v in rows.items()]).set_index(["channel", "epoch"])
+
+
+def added_indices():
+    """The complexity indices added on 2026-11-05 (complexity_added()), in the format of
+    complexity_indices(): the univariate indices of the functions audited in NeuroKit2 cd5d9c1 and
+    a8fa749, and the indices of the parsimonious selection of Makowski et al. (2022) not computed
+    yet (CWPEn, line length, MSWPEn and the maximum of the MFDFA spectrum). Left out: the density
+    fractal dimension (NeuroKit2's docstring calls it a work in progress) and the multifractal
+    nonlinearity tMF (fractal_tmf(), very slow: 40 surrogates, each an MFDFA, about 7 times sample
+    entropy per 8-s window, more than fuzzy entropy, left out for the same reason). Indices with several
+    outputs that are indices of their own call their function once per output, as Hjorth's
+    mobility (they are fast). Keep one index per line, as in complexity_indices()."""
+    settings = PARAMS["complexity"]
+    delay = PARAMS["embedding"]["dimension_delay"]
+    dfa_scales = np.unique(np.geomspace(*settings["dfa_scales"], 8).astype(int))
+    tolerant = {}
+    embedded = {
+        "CWPEn": lambda x, m: nk.entropy_permutation(x, delay=delay, dimension=m, weighted=True, conditional=True)[0],
+        "PLZC": lambda x, m: nk.complexity_lempelziv(x, delay=delay, dimension=m, permutation=True)[0],
+        "CJS": lambda x, m: nk.complexity_jensenshannon(x, delay=delay, dimension=m)[0],  # Jensen-Shannon statistical complexity
+        "MIG": lambda x, m: nk.information_gain(x, delay=delay, dimension=m)[0],  # mean information gain (words of m symbols)
+        "FC": lambda x, m: nk.information_gain(x, delay=delay, dimension=m)[1]["FC"],  # fluctuation complexity
+    }
+    others = {
+        "Hurst": lambda x: nk.fractal_hurst(x, scale=dfa_scales)[0],  # R/S, corrected (Anis-Lloyd), with the scales of DFA
+        "SDA": lambda x: nk.fractal_sda(x, scales=settings["sda_scales"])[0],
+        "PSDFD": lambda x: nk.fractal_psdslope(x)[0],  # Voss (1988), from the slope of the power spectrum
+        "NLD": lambda x: nk.fractal_nld(x)[0],  # uncorrected (the calibration curve was fitted on 30-sample windows)
+        "LL": lambda x: nk.fractal_linelength(x)[0],
+        "SFD": lambda x: nk.fractal_sevcik(x)[0],
+        "RR": lambda x: nk.complexity_relativeroughness(x)[0],
+        "DT": lambda x: nk.complexity_decorrelation(x)[0],  # decorrelation time (samples)
+        "WE": lambda x: nk.entropy_wiener(x, sampling_rate=PARAMS["sfreq"])[1]["Log"],  # Wiener entropy: ln of the spectral flatness (about 0.001 in EEG)
+        "Trev": lambda x: nk.complexity_irreversibility(x, delay=delay)[0],  # skewness of the increments
+        "UDB": lambda x: nk.complexity_irreversibility(x, delay=delay)[1]["UpDownBalance"],  # ordinal contrasts (Bandt, 2023)
+        "RotAsym": lambda x: nk.complexity_irreversibility(x, delay=delay)[1]["RotationalAsymmetry"],
+        "CCE": lambda x: nk.entropy_correctedconditional(x, delay=delay)[0],  # corrected conditional entropy
+        "NCCE": lambda x: nk.entropy_correctedconditional(x, delay=delay)[1]["NCCE"],
+        "MSWPEn": lambda x: nk.entropy_multiscale(x, scale=settings["mse_scales"], dimension=settings["mswpen_dimension"], method="MSWPEn")[0],
+    }
+    embedded_outputs = {}
+    other_outputs = {
+        "MFDFA": lambda x: nk.fractal_dfa(x, scale=dfa_scales, multifractal=True)[0].iloc[0],  # Max, of the selection of 2022
+    }
+    outputs = {"MFDFA": ["Max"]}
+    return tolerant, embedded, others, embedded_outputs, other_outputs, outputs
+
+
+def complexity_added(epochs):
+    """The indices of added_indices() (2026-11-05) at all the lengths of complexity_by_length(),
+    with its dimensions (m = 4), and, for those that take no dimension, at the longer lengths of
+    the tiers (as complexity_tiers()). A function of its own, so that the cached indices are not
+    computed again. Epoch-level, with the columns of complexity_by_length()."""
+    by_length = PARAMS["by_length"]
+    parameters = {length: [(m, None) for m in by_length["index_dimensions"]] for length in by_length["lengths"]}
+    parameters.update(dict.fromkeys(PARAMS["tiers"]["lengths"], []))
+    return complexity_in_windows(epochs, parameters, indices=added_indices())
+
+
+def complexity_tiers(epochs):
+    """Stage 1 of the tiers (PARAMS["tiers"]): the indices of complexity_by_length() that take no
+    dimension or tolerance, in the windows of the longer lengths of the long tier (most of the
+    long tier: the indices of the distribution of the values, entropy of entropy and multifractal
+    DFA). The indices of the embedding come in stage 2, with the dimension and tolerance estimated
+    at these lengths by embedding_tiers(). Epoch-level, with the columns of complexity_by_length()."""
+    return complexity_in_windows(epochs, dict.fromkeys(PARAMS["tiers"]["lengths"], []))
+
+
+def complexity_long_tier(epochs):
+    """Stage 2 of the tiers (PARAMS["tiers"]): the indices of the long tier that use the embedding,
+    in 16-s windows with the dimension of the plateau there (m = 5; complexity_by_length() has
+    them with m = 4). Fast (two indices at one length). Epoch-level, with the columns of
+    complexity_by_length() (Length_<index>_m5_16s)."""
+    tiers = PARAMS["tiers"]
+    tolerant, embedded, others, embedded_outputs, other_outputs, outputs = complexity_indices()
+    indices = ({}, {k: embedded[k] for k in tiers["long_indices"]}, {}, {}, {}, outputs)
+    parameters = {tiers["long_length"]: [(tiers["long_dimension"], None)]}
+    return complexity_in_windows(epochs, parameters, unembedded=False, indices=indices)
+
+
+def selected_indices(names):
+    """The indices of complexity_indices() and added_indices() whose names are in `names`, in their
+    format. For the functions with several outputs (RQA, MFDFA), <function>_<output> selects that
+    output, and the function is called once for all the selected ones."""
+    selected = []
+    for k, (a, b) in enumerate(zip(complexity_indices(), added_indices())):
+        merged = {**a, **b}
+        if k == 5:  # outputs of each function: those of both, selected
+            merged = {f: [o for o in a.get(f, []) + b.get(f, []) if f"{f}_{o}" in names] for f in merged}
+        elif k in (3, 4):  # functions with several outputs: kept if one of their outputs is selected
+            merged = {f: v for f, v in merged.items() if any(n.startswith(f"{f}_") for n in names)}
+        else:
+            merged = {f: v for f, v in merged.items() if f in names}
+        selected.append(merged)
+    found = set(selected[0]) | set(selected[1]) | set(selected[2]) | {f"{f}_{o}" for f, os in selected[5].items() for o in os}
+    if set(names) - found:
+        raise ValueError(f"Unknown indices: {sorted(set(names) - found)}")
+    return tuple(selected)
+
+
+def complexity_tier(epochs, tier):
+    """The complexity indices of a tier (PARAMS["tier_indices"]), in all the windows of its length
+    and all channels, with its dimension and tolerance. Channel-level: the median across windows,
+    in columns <Type>_<index>[_<output>] (INDEX_TYPES), and the number of windows
+    (QC_TierWindows_<length>s)."""
+    settings = PARAMS["tier_indices"][tier]
+    length = settings["length"]
+    windows = complexity_in_windows(
+        epochs,
+        {length: [(settings["dimension"], settings["tolerance"])]},
+        indices=selected_indices(settings["indices"]),
+        all_channels=True,
+    )
+    out = windows.groupby(level="channel", sort=False).median()
+    names = out.columns.str.replace(r"^Length_(.+?)(_m\d+)?_\d+s$", r"\1", regex=True)
+    out.columns = [f"{INDEX_TYPES[n.split('_')[0]]}_{n}" for n in names]
+    out[f"QC_TierWindows_{length}s"] = windows.groupby(level="channel", sort=False).size()
+    return out
+
+
+def tier_short(epochs):
+    """The short tier: indices that converge in 1-2 s, in 2-s windows (m = 4). About 30 min of CPU
+    per recording (estimated), most of it for RQA."""
+    return complexity_tier(epochs, "short")
+
+
+def tier_medium(epochs):
+    """The medium tier: indices that converge in 4-8 s, in 8-s windows (m = 4). The slowest (about
+    1 h per recording, estimated): it has the indices that compare all the pairs of vectors (sample,
+    approximate, Kolmogorov and angular entropy, part of RQA), whose cost grows with the length."""
+    return complexity_tier(epochs, "medium")
+
+
+def tier_long(epochs):
+    """The long tier: indices of a distribution, which do not converge, in 16-s windows (m = 5)."""
+    return complexity_tier(epochs, "long")
 
 
 def embedding_features(epochs):
@@ -808,8 +1087,8 @@ def embedding_features(epochs):
     return pd.concat([out, fnn, apen], axis=1)
 
 
-FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_features, embedding_by_length]
-EPOCH_FEATURES = [complexity_by_length]
+FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_features, embedding_by_length, embedding_tiers, tier_short, tier_medium, tier_long]
+EPOCH_FEATURES = [complexity_by_length, complexity_tiers, complexity_added, complexity_long_tier]
 
 
 # =============================================================================
@@ -818,36 +1097,81 @@ EPOCH_FEATURES = [complexity_by_length]
 FEATURE_FUNCTIONS = {f.__name__: f for f in FEATURES + EPOCH_FEATURES}
 IDENTIFIERS = [*BIDS_ENTITIES.values(), "reference", "channel", "epoch"]
 
+# The parameters the clean epochs depend on (with the machine): an epochs cache made with others is refused, while
+# the feature parameters can change without invalidating it
+PREPROCESSING = [
+    "crop_edges", "max_duration", "l_freq", "h_freq", "h_trans_bandwidth", "sfreq", "montage", "bad_channel_z",
+    "ica_n_components", "veog_proxies", "heog_proxy", "eog_threshold", "epoch_duration", "autoreject", "max_prop_rejected",
+]
 
-def extract(path, bids_root, entities, features):
-    """Preprocess a recording and compute the given features for each reference.
 
-    Returns one DataFrame per feature, with one row per reference and channel (and epoch, for
-    the epoch-level features), and the preprocessing information.
-    """
+def preprocess_recording(path, bids_root, entities):
+    """Load and preprocess a recording: its clean epochs (None if it is excluded or fails) and its
+    preprocessing information."""
     try:
         raw, reference = load_raw(path, bids_root, entities.get("task"))
         epochs, qc = preprocess(raw, reference)
-        if qc["prop_epochs_rejected"] > PARAMS["max_prop_rejected"]:
-            return {}, {**entities, **qc, "error": "Too many rejected epochs"}
-
-        # Same clean epochs for all references, so that only the reference differs
-        out = {feature: [] for feature in features}
-        for name, ref in PARAMS["references"].items():
-            if isinstance(ref, list) and not set(ref).issubset(epochs.ch_names):
-                continue  # reference channels not available in this montage
-            referenced = rereference(epochs, ref)
-            for feature in features:
-                df = FEATURE_FUNCTIONS[feature](referenced).reset_index()
-                df.insert(0, "reference", name)
-                out[feature].append(df)
-        out = {feature: pd.concat(dfs, ignore_index=True) for feature, dfs in out.items()}
     except Exception as e:
-        return {}, {**entities, "error": repr(e)}
-    for df in out.values():
-        for i, (name, value) in enumerate(entities.items()):
-            df.insert(i, name, value)
-    return out, {**entities, **qc}
+        return None, {**entities, "error": repr(e)}
+    if qc["prop_epochs_rejected"] > PARAMS["max_prop_rejected"]:
+        return None, {**entities, **qc, "error": "Too many rejected epochs"}
+    return epochs, {**entities, **qc}
+
+
+# The epochs cache (--epochs-cache) holds the clean epochs of each recording and their preprocessing
+# information, so that all the functions of a recording use the same clean epochs, whichever job or
+# node computes them: autoreject's interpolation differs slightly between machines (floating point),
+# so that function passes run in parallel used slightly different epochs for some recordings. The
+# signals are saved in double precision (exact), but the FIF format keeps the channel positions in
+# single precision, which changes the CSD by ~1e-8 (relative): the job that preprocesses a recording
+# therefore computes its features from the epochs read back from the cache, as the others do.
+def read_cached_epochs(epochs_dir, prefix):
+    """The cached clean epochs of a recording (None if it was excluded or failed) and its
+    preprocessing information, or (None, None) when it is not cached."""
+    qc_file, epochs_file = epochs_dir / f"{prefix}_qc.json", epochs_dir / f"{prefix}_epo.fif"
+    if not qc_file.exists():
+        return None, None
+    qc = json.loads(qc_file.read_text())
+    if "error" in qc:
+        return None, qc
+    if not epochs_file.exists():  # e.g., purged from the scratch space
+        return None, None
+    return mne.read_epochs(epochs_file, preload=True, verbose=False), qc
+
+
+def cache_epochs(epochs_dir, prefix, epochs, qc):
+    """Save the clean epochs of a recording (atomically, as the other cache files) and then its
+    preprocessing information, so that a qc file without error means that the epochs are cached."""
+    if epochs is not None:
+        tmp = epochs_dir / f"{prefix}.{unique()}.tmp_epo.fif"  # MNE's naming convention (_epo.fif)
+        epochs.save(tmp, fmt="double", overwrite=True, verbose=False)
+        tmp.replace(epochs_dir / f"{prefix}_epo.fif")
+    write_atomic(epochs_dir / f"{prefix}_qc.json", json.dumps(qc))
+
+
+def rereferenced(epochs):
+    """The clean epochs re-referenced to each reference: the same epochs for all, so that only the
+    reference differs."""
+    out = {}
+    for name, ref in PARAMS["references"].items():
+        if isinstance(ref, list) and not set(ref).issubset(epochs.ch_names):
+            continue  # reference channels not available in this montage
+        out[name] = rereference(epochs, ref)
+    return out
+
+
+def compute_feature(feature, referenced, entities):
+    """A feature function for each reference: one row per reference and channel (and epoch, for the
+    epoch-level features)."""
+    dfs = []
+    for name, epochs in referenced.items():
+        df = FEATURE_FUNCTIONS[feature](epochs).reset_index()
+        df.insert(0, "reference", name)
+        dfs.append(df)
+    df = pd.concat(dfs, ignore_index=True)
+    for i, (name, value) in enumerate(entities.items()):
+        df.insert(i, name, value)
+    return df
 
 
 def combine(files):
@@ -869,14 +1193,15 @@ def combine(files):
     return channel, pd.concat(epochwise, axis=1).reset_index() if epochwise else None
 
 
-def process(recording, bids_root, cache_dir, features):
+def process(recording, bids_root, cache_dir, features, epochs_dir=None, preprocess_only=False):
     """Process one recording (downloading it first if remote), or load its cached results.
 
-    Each feature is cached in its own file, so that adding a feature only computes that one
-    (the recording is preprocessed again, which takes seconds). Failed or excluded recordings
-    are cached too (their qc.json has an error) and not retried, except failed downloads.
-    The cache files are written atomically, so that a task killed at its wall time leaves no
-    truncated file behind: rerunning the same command only redoes what was in flight.
+    Each feature is cached in its own file as soon as it is computed, so that adding a feature
+    only computes that one, and a task killed at its wall time only loses the one in flight
+    (the cache files are written atomically: rerunning the same command resumes). Without an
+    epochs cache, the recording is preprocessed again for the missing features (a few minutes).
+    Failed or excluded recordings are cached too (their qc.json has an error) and not retried,
+    except failed downloads. With preprocess_only, only the clean epochs are cached.
     """
     prefix = recording_prefix(recording["name"])
     cache_qc = cache_dir / f"{prefix}_qc.json"
@@ -885,20 +1210,34 @@ def process(recording, bids_root, cache_dir, features):
     missing = [feature for feature, file in files.items() if not file.exists()]
     if missing and "error" not in qc:
         entities = parse_entities(Path(recording["name"]))
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            path = recording.get("path")
-            if path is None:  # Remote: download to a temporary folder (deleted after processing)
-                try:
-                    for key, size in recording["files"]:
-                        download(key, size, tmp)
-                except Exception as e:
-                    return None, None, {**entities, "error": f"Download failed: {e!r}"}  # Not cached: retried next run
-                path = Path(tmp) / recording["key"]
-            computed, qc = extract(path, bids_root, entities, missing)
-        for feature, df in computed.items():
-            save_atomic(df, files[feature])
+        epochs, qc = read_cached_epochs(epochs_dir, prefix) if epochs_dir else (None, None)
+        if qc is None:  # Not cached
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                path = recording.get("path")
+                if path is None:  # Remote: download to a temporary folder (deleted after preprocessing)
+                    try:
+                        for key, size in recording["files"]:
+                            download(key, size, tmp)
+                    except Exception as e:
+                        return None, None, {**entities, "error": f"Download failed: {e!r}"}  # Not cached: retried next run
+                    path = Path(tmp) / recording["key"]
+                epochs, qc = preprocess_recording(path, bids_root, entities)
+            if epochs_dir:
+                cache_epochs(epochs_dir, prefix, epochs, qc)
+                if epochs is not None:  # The epochs as read back, as by the jobs that will find them cached
+                    epochs, _ = read_cached_epochs(epochs_dir, prefix)
         write_atomic(cache_qc, json.dumps(qc))
-    if "error" in qc:
+        if epochs is not None and not preprocess_only:
+            referenced = rereferenced(epochs)
+            for feature in missing:
+                try:
+                    df = compute_feature(feature, referenced, entities)
+                except Exception as e:  # The recording is failed (its other features are not combined)
+                    qc = {**entities, "error": repr(e)}
+                    write_atomic(cache_qc, json.dumps(qc))
+                    break
+                save_atomic(df, files[feature])
+    if "error" in qc or preprocess_only:
         return None, None, qc
     return *combine(files.values()), qc
 
@@ -912,20 +1251,31 @@ def is_done(recording, cache_dir, features):
     return all((cache_dir / f"{prefix}_{feature}.csv").exists() for feature in features)
 
 
+def unique():
+    """Part of the name of a temporary file that no other process writes: tasks on different nodes
+    can have the same PID, so that one truncated the other's file (and a third read it empty)."""
+    return f"{socket.gethostname()}.{os.getpid()}"
+
+
 def write_atomic(path, text):
     """Write a file in one step, so that concurrent shards never read it half-written, and a
     task killed at its wall time never leaves a truncated file that the next run would take as
     complete (a leftover .tmp file is harmless)."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.{unique()}.tmp")
     tmp.write_text(text)
     tmp.replace(path)
 
 
 def save_atomic(df, path):
     """Save a DataFrame as CSV in one step (see write_atomic())."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.{unique()}.tmp")
     df.to_csv(tmp, index=False)
     tmp.replace(path)
+
+
+def read_json(path):
+    """A JSON file (None if missing)."""
+    return json.loads(path.read_text()) if path.exists() else None
 
 
 def main():
@@ -948,25 +1298,53 @@ def main():
         help="Only process shard I of N ('I/N', I from 0), e.g. in one task of an HPC array job. "
         "The results are cached but not combined: run again without --shard to combine them.",
     )
+    parser.add_argument(
+        "--epochs-cache",
+        type=Path,
+        default=None,
+        help="Cache the clean epochs of each recording in this directory, and reuse them, so that all the functions of a "
+        "recording use the same clean epochs whichever job computes them (e.g., function passes on the HPC).",
+    )
+    parser.add_argument(
+        "--preprocess-only",
+        action="store_true",
+        help="Only preprocess the recordings that miss one of the --features, and cache their clean epochs (--epochs-cache).",
+    )
     parser.add_argument("--n-jobs", type=int, default=4, help="Number of recordings processed in parallel.")
     parser.add_argument("--overwrite", action="store_true", help="Recompute all recordings (e.g., after changing a feature function).")
     args = parser.parse_args()
     if args.shard and args.overwrite:
         parser.error("--overwrite would delete the results of the other shards: use a new --out instead")
+    if args.preprocess_only and not args.epochs_cache:
+        parser.error("--preprocess-only needs --epochs-cache")
 
     out = args.out or DATA / "features" / (args.bids.name if args.bids else args.dataset)
     cache_dir = out / "recordings"
 
     # Cached results are only valid for the parameters they were computed with (adding a
-    # feature function does not invalidate the others)
+    # feature function does not invalidate the others). Written only when it changes, since the
+    # tasks of an array job start together
     params = json.loads(json.dumps({**PARAMS, "bands": BANDS}))
     params_file = out / "params.json"
+    cached = read_json(params_file)
     if args.overwrite:
         shutil.rmtree(cache_dir, ignore_errors=True)
-    elif cache_dir.exists() and any(cache_dir.iterdir()) and (not params_file.exists() or json.loads(params_file.read_text()) != params):
+    elif cache_dir.exists() and any(cache_dir.iterdir()) and cached != params:
         raise SystemExit(f"Parameters differ from those of the cached results in {cache_dir}. Use --overwrite to recompute.")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    write_atomic(params_file, json.dumps(params, indent=2))
+    if cached != params:
+        write_atomic(params_file, json.dumps(params, indent=2))
+
+    # The cached epochs are only valid for the preprocessing parameters they were computed with
+    if args.epochs_cache:
+        preprocessing = {key: params[key] for key in PREPROCESSING}
+        epochs_params = args.epochs_cache / "params.json"
+        cached = read_json(epochs_params)
+        if cached is not None and cached != preprocessing:
+            raise SystemExit(f"Preprocessing parameters differ from those of the cached epochs in {args.epochs_cache}: use another --epochs-cache.")
+        args.epochs_cache.mkdir(parents=True, exist_ok=True)
+        if cached is None:
+            write_atomic(epochs_params, json.dumps(preprocessing, indent=2))
 
     if args.bids:
         bids_root = args.bids
@@ -983,13 +1361,15 @@ def main():
     source = args.bids or "OpenNeuro " + args.dataset
     print(f"{len(recordings)} recordings ({n_done} already processed), source: {source}, features: {', '.join(args.features)}", flush=True)
     start = time.time()
-    results = Parallel(n_jobs=args.n_jobs, verbose=5)(delayed(process)(r, bids_root, cache_dir, args.features) for r in recordings)
+    results = Parallel(n_jobs=args.n_jobs, verbose=5)(
+        delayed(process)(r, bids_root, cache_dir, args.features, args.epochs_cache, args.preprocess_only) for r in recordings
+    )
 
     qc = pd.DataFrame([q for _, _, q in results])
     n_failed = qc["error"].notna().sum() if "error" in qc else 0
     summary = f"{len(recordings)} recordings, {n_failed} failed or excluded, {(time.time() - start) / 60:.1f} min"
-    if args.shard:
-        print(f"REPORT shard {args.shard} | {summary}")
+    if args.shard or args.preprocess_only:
+        print(f"REPORT {'preprocess' if args.preprocess_only else 'shard'} {args.shard or ''} | {summary}")
         return
 
     features = pd.concat([f for f, _, _ in results if f is not None], ignore_index=True)
