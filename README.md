@@ -11,9 +11,12 @@ This study is a follow-up of [*The Structure of Chaos*](https://github.com/Domin
 ## Roadmap
 
 1. **Identify suitable open-access datasets** *(in progress)*
-2. Preprocess the resting-state recordings and compute the complexity indices *(pilot on 60 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
-3. Choose the parameters of the complexity indices (Study 1) on a calibration sample (the first 108 participants), by rules written beforehand ([analysis/rules.md](analysis/rules.md))
-4. Estimate the structure of the indices with EGA and assess its stability (Study 2), on the other 500 participants *(pipeline: bootstrapped hierarchical EGA in one condition and reference, and its invariance in the others)*
+2. Preprocess the resting-state recordings and compute the complexity indices *(the calibration sample: the first 108 participants of the [Dortmund Vital Study](https://openneuro.org/datasets/ds005385))*
+3. Choose the parameters of the complexity indices and the window length of each tier of indices (Study 1, [analysis/1_parameters.qmd](analysis/1_parameters.qmd)) on the calibration sample, by rules written beforehand ([analysis/rules.md](analysis/rules.md))
+4. Compare the indices between scalp locations and references (Study 2, [analysis/2_location.qmd](analysis/2_location.qmd)), on the calibration sample
+5. Estimate the structure of the indices with EGA and assess its stability (Study 3, [analysis/3_structure.qmd](analysis/3_structure.qmd)), on the other 500 participants *(pipeline: bootstrapped hierarchical EGA in one condition and reference, and its invariance in the others)*
+
+The paper ([paper/manuscript.qmd](paper/manuscript.qmd)) has the three studies, one per report.
 
 ## Usage
 

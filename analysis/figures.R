@@ -1,5 +1,6 @@
-# Figures shared by analysis/1_parameters.qmd and paper/manuscript.qmd, so that the figures of the paper
-# are those of the report. Sourced by both, after the tidyverse and easystats are loaded.
+# Figures shared by the reports (analysis/1_parameters.qmd, analysis/2_location.qmd) and the paper
+# (paper/manuscript.qmd), so that the figures of the paper are those of the reports. Sourced by them,
+# after the tidyverse and easystats are loaded.
 
 # Curves (columns <curve><x>) averaged across the channels of each recording, and the optimal values:
 # per channel, and per recording (median across channels) placed on its curve. With floor = TRUE, each
@@ -103,4 +104,149 @@ plot_parameters <- function(data, shown_reference = "CSD") {
 
   patchwork::wrap_plots(curve_delay, curve_dimension, curve_tolerance, length_delay, length_dimension, length_tolerance, ncol = 3, guides = "collect") &
     theme(legend.position = "bottom")
+}
+
+# Study 2 (scalp locations; analysis/2_location.qmd). The Spearman correlations between channels across
+# participants, for each condition, reference and index (`long`: participant_id, task, reference,
+# channel, Index, value; both triangles of each matrix)
+channel_correlations <- function(long, channels) {
+  long |>
+    nest(.by = c(task, reference, Index)) |>
+    mutate(r = map(data, \(d) {
+      pivot_wider(d, id_cols = participant_id, names_from = channel, values_from = value) |>
+        select(all_of(channels)) |>
+        cor(method = "spearman", use = "pairwise.complete.obs") |>
+        as_tibble(rownames = "Channel1") |>
+        pivot_longer(-Channel1, names_to = "Channel2", values_to = "rho")
+    })) |>
+    select(-data) |>
+    unnest(r)
+}
+
+# The pairs of different channels, once each (channels ordered from front to back), with the regions of
+# their channels: within a region, or frontal vs. posterior
+channel_pairs <- function(correlations, channels, regions) {
+  correlations |>
+    filter(match(Channel1, channels) < match(Channel2, channels)) |>
+    mutate(Comparison = case_when(
+      regions[Channel1] == regions[Channel2] ~ paste("Within", tolower(regions[Channel1])),
+      regions[Channel1] == "Frontal" & regions[Channel2] == "Posterior" ~ "Frontal vs. posterior", # Channel1 comes first
+      .default = "Other"
+    ))
+}
+
+# The median correlation of the pairs of channels within the frontal and within the posterior channels,
+# and between a frontal and a posterior channel, by condition, reference and index
+regional_medians <- function(pairs) {
+  pairs |>
+    filter(Comparison %in% c("Within frontal", "Within posterior", "Frontal vs. posterior")) |>
+    summarise(rho = median(rho, na.rm = TRUE), .by = c(task, reference, Index, Comparison))
+}
+
+# The order of the indices within each group (`groups`: a named vector of each index's group, in the
+# order of `group_levels`): hierarchical clustering (average linkage) of the Euclidean distances between
+# their correlations between channels in all conditions and references (the level and the shape of the
+# pattern), so that indices with the same pattern are next to each other
+pattern_order <- function(pairs, groups, group_levels) {
+  patterns <- pairs |>
+    mutate(key = paste(task, reference, Channel1, Channel2)) |>
+    select(Index, key, rho) |>
+    pivot_wider(names_from = key, values_from = rho)
+  map(group_levels, \(g) {
+    x <- filter(patterns, groups[Index] == g)
+    if (nrow(x) < 3) {
+      return(x$Index)
+    }
+    x$Index[hclust(dist(as.matrix(select(x, -Index))), method = "average")$order]
+  }) |>
+    unlist()
+}
+
+# Figure of Study 2: the regional medians of each index (rows, in `order`, grouped by `groups`, a named
+# vector of each index's group, in the order of `group_levels`), by reference (columns), in one condition
+plot_regions <- function(regional, condition, order, groups, group_levels, text_size = 6) {
+  regional |>
+    filter(task == condition, Index %in% order) |>
+    mutate(
+      Index = factor(Index, levels = rev(order)),
+      Group = factor(groups[as.character(Index)], levels = group_levels)
+    ) |>
+    ggplot(aes(x = rho, y = Index, color = Comparison)) +
+    geom_vline(xintercept = 0, linewidth = 0.3, color = "grey60") +
+    geom_point(size = 1.2) +
+    facet_grid(Group ~ reference, scales = "free_y", space = "free_y") +
+    scale_color_manual(values = c("Within frontal" = "#E69F00", "Within posterior" = "#56B4E9", "Frontal vs. posterior" = "#000000")) +
+    scale_x_continuous(breaks = c(0, 0.5, 1)) +
+    labs(x = "Median correlation between channels (ρ)", y = NULL, color = NULL) +
+    theme_modern() +
+    theme(
+      axis.text.y = element_text(size = text_size), legend.position = "bottom",
+      strip.text.y = element_text(angle = 0, hjust = 0), panel.spacing.x = unit(1, "lines")
+    )
+}
+
+# Study 2, rule 7: the correlation between the frontal and the posterior values of each index across
+# participants, disattenuated by their test-retest reliabilities (`rule`: region_rule() of tiers.R, with
+# `task` and `reference` as labels), by condition (columns) and group (rows; indices in `order`), with each
+# reference (colours). Values outside `limits` (from low reliabilities) are drawn at the limit, as crosses.
+# Dashed: the threshold of the rule; dotted: `previous`, the threshold written beforehand (rules.md).
+reference_colors <- c("CSD" = "#000000", "Average" = "#CC79A7", "Linked mastoids" = "#009E73")
+plot_disattenuated <- function(rule, order, groups, group_levels, threshold = 0.50, previous = 0.80, limits = c(-0.6, 1.4), text_size = 6) {
+  rule |>
+    filter(Index %in% order, !is.na(disattenuated)) |> # Undefined when a reliability is not positive (in the text)
+    mutate(
+      Index = factor(Index, levels = rev(order)),
+      Group = factor(groups[as.character(Index)], levels = group_levels),
+      Outside = !is.na(disattenuated) & (disattenuated < limits[1] | disattenuated > limits[2]),
+      disattenuated = pmin(pmax(disattenuated, limits[1]), limits[2])
+    ) |>
+    ggplot(aes(x = disattenuated, y = Index, color = reference, shape = Outside)) +
+    geom_vline(xintercept = c(0, 1), linewidth = 0.3, color = "grey70") +
+    geom_vline(xintercept = threshold, linewidth = 0.4, linetype = "dashed") +
+    geom_vline(xintercept = previous, linewidth = 0.4, linetype = "dotted", color = "grey40") +
+    geom_point(size = 1.2) +
+    facet_grid(Group ~ task, scales = "free_y", space = "free_y") +
+    scale_color_manual(values = reference_colors) +
+    scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4), guide = "none") +
+    scale_x_continuous(limits = limits, breaks = c(0, 0.5, 1)) +
+    labs(x = "Frontal vs. posterior values: disattenuated correlation (ρ)", y = NULL, color = NULL) +
+    theme_modern() +
+    theme(
+      axis.text.y = element_text(size = text_size), legend.position = "bottom",
+      strip.text.y = element_text(angle = 0, hjust = 0), panel.spacing.x = unit(1, "lines")
+    )
+}
+
+# Study 2, rule 6: the three criteria for the references other than the CSD (`criteria`: reference_criteria()
+# of tiers.R, with `reference` as labels), in the worse condition, by group (rows; indices in `order`).
+# Hollow points fail the criterion (dashed: its threshold).
+plot_references <- function(criteria, order, groups, group_levels, agreement = 0.80, reliability = 0.05, noise = 0.10, text_size = 6) {
+  labels <- c(
+    lower = "Agreement with the CSD\n(lower bound of ρ)",
+    reliability_diff = "Test-retest reliability\nminus the CSD's",
+    noise_diff = "Largest |ρ| with signal quality\nminus the CSD's"
+  )
+  thresholds <- tibble(Criterion = factor(labels, levels = labels), threshold = c(agreement, -reliability, noise))
+  criteria |>
+    filter(Index %in% order) |>
+    mutate(pass_lower = !fails_agreement, pass_reliability_diff = !fails_reliability, pass_noise_diff = !fails_noise) |>
+    pivot_longer(c(lower, reliability_diff, noise_diff), names_to = "Criterion") |>
+    mutate(
+      Pass = case_when(Criterion == "lower" ~ pass_lower, Criterion == "reliability_diff" ~ pass_reliability_diff, .default = pass_noise_diff),
+      Criterion = factor(labels[Criterion], levels = labels),
+      Index = factor(Index, levels = rev(order)),
+      Group = factor(groups[as.character(Index)], levels = group_levels)
+    ) |>
+    ggplot(aes(x = value, y = Index, color = reference, shape = Pass)) +
+    geom_vline(data = thresholds, aes(xintercept = threshold), linewidth = 0.4, linetype = "dashed") +
+    geom_point(size = 1.2) +
+    facet_grid(Group ~ Criterion, scales = "free", space = "free_y") +
+    scale_color_manual(values = reference_colors) +
+    scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), labels = c(`TRUE` = "Passes", `FALSE` = "Fails")) +
+    labs(x = NULL, y = NULL, color = NULL, shape = NULL) +
+    theme_modern() +
+    theme(
+      axis.text.y = element_text(size = text_size), legend.position = "bottom",
+      strip.text.y = element_text(angle = 0, hjust = 0), panel.spacing.x = unit(1, "lines")
+    )
 }

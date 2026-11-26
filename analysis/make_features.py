@@ -41,6 +41,7 @@ import mne
 import neurokit2 as nk
 import numpy as np
 import pandas as pd
+import scipy.spatial.distance
 from autoreject import AutoReject
 from joblib import Parallel, delayed
 from scipy.stats import kurtosis
@@ -142,6 +143,27 @@ PARAMS = {
         # usual 0.2 SD, a heuristic, is no longer computed for comparison (LengthR02_ columns until the run of 2026-11-04)
         "tolerances": {4: [0.75, 0.66, 0.58, 0.54, 0.50, 0.47, 0.43], 5: [0.94, 0.84, 0.74, 0.70, 0.66, 0.62, 0.58]},
     },
+    # Fuzzy entropy (complexity_fuzzy(), 2026-11-25; rules.md, rule 3b): the membership of a pair of centred embedded
+    # vectors is exp(-(d / w)^n), with d their Chebyshev distance and w the width (NeuroKit2's tolerance r = w^n).
+    # Read only by complexity_fuzzy() and fuzzy_rcmse_indices() (the tier functions take the width of their tier,
+    # tier_indices.medium.fuzzy_width)
+    "fuzzy": {
+        "exponent": 2,  # n of the index (Chen et al., 2007); the others are computed for the sensitivity
+        "exponents": [1, 2, 3],
+        # x SD, for each exponent and length (s): the pilot's median maximum of fuzzy approximate entropy (m = 4; 20
+        # pre-battery recordings, CSD and mastoids, 2026-11-25) at 2 and 8 s, extrapolated linearly in log(length) to
+        # the other lengths of by_length, rounded to 0.01 SD. To be checked against the calibration sample's own
+        # estimates (Tolerance_MaxFuzzyApEn_), as rule 3b says
+        "widths": {
+            1: {1: 0.23, 2: 0.20, 4: 0.17, 6: 0.15, 8: 0.14, 12: 0.12, 16: 0.11},
+            2: {1: 0.40, 2: 0.35, 4: 0.30, 6: 0.28, 8: 0.25, 12: 0.23, 16: 0.20},
+            3: {1: 0.46, 2: 0.40, 4: 0.35, 6: 0.31, 8: 0.29, 12: 0.26, 16: 0.23},
+        },
+        # x SD, widths of the fuzzy approximate entropy curves: 0.02 apart where the pilot's optima fell (0.11-0.46 by
+        # exponent and length), further apart outside. The maximum is refined between them (apen_maximum())
+        "width_values": [0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.24, 0.26, 0.28, 0.30, 0.32, 0.35, 0.38, 0.41, 0.44, 0.48, 0.52, 0.60, 0.70, 0.85, 1.00],
+        "bin": 0.002,  # x SD, bins of the distances for the curves (within 2e-4 of NeuroKit2's values, of 0.03-1)
+    },
     # Tiers of indices (2026-11-05): against 16-s windows, the indices fall in three tiers by the length from which they
     # order the participants as the longest windows do (short: 1-2 s; medium: 4-8 s; long: 12 s or more, or never: the
     # indices that estimate a distribution), and the plateau of the false-neighbour curves moves with the length (m = 3
@@ -169,42 +191,55 @@ PARAMS = {
         "long_dimension": 5,
         "long_indices": ["CD", "DistrEn"],
     },
-    # The complexity indices of the study (tier_short(), tier_medium(), tier_long(), 2026-11-05): each index at the
-    # length of its tier, with the delay (embedding.dimension_delay), dimension and tolerance estimated at that length
-    # (the start of the plateau of the false-neighbour curves, the median maximum of approximate entropy; 60
-    # participants), in all channels. The tiers are those of 2_location.qmd: the first length from which the index
-    # orders the participants as 16-s windows do (rho >= 0.95 with all references, from that length on, with m = 4),
-    # at 1-2 s (short), 4-8 s (medium) or later or never (long). The tolerance is only used by sample, approximate
+    # The complexity indices of the study (tier_short(), tier_medium(), tier_long()): each index at the length of its
+    # tier, with the delay (embedding.dimension_delay), dimension and tolerance estimated at that length, in all
+    # channels. The tiers and their parameters are those the rules of rules.md give on the calibration sample (the
+    # first 108 participants; tiers.R, 2026-11-24): an index is in the tier of the shortest length from which the
+    # lower bound of the bootstrap interval of its convergence against 16-s windows (worst reference, m = 4) is above
+    # 0.90 up to 12 s, at 1-2 s (short), 4-8 s (medium) or later or never (long), and each tier is computed at the
+    # longest such length of its indices; the delay is kept at 7 samples (the medians are 7 at all three lengths), the
+    # dimension is the most frequent start of the plateau of the false-neighbour curves, and the tolerance the median
+    # maximum of approximate entropy at that length and dimension. The tolerance is only used by sample, approximate
     # and Kolmogorov entropy (all medium), and the dimension by the indices of the embedding. An output of RQA or
-    # MFDFA (e.g., RQAE_Determinism) is in the tier of its own convergence
+    # MFDFA (e.g., RQAE_Determinism) is in the tier of its own convergence. Until 2026-11-24, the tiers were those
+    # found on the first 60 participants with rho >= 0.95 (2026-11-05), with which the tier features of the
+    # calibration sample were computed: AvEn, CoSiEn, DT and SlopEn were medium, CD, CREn, DiffEn and FSI long, and
+    # the short tolerance 0.67. Fuzzy entropy and RCMSEn (2026-11-25), added after the calibration data were in, are
+    # in the tiers the same rules give them (FuzzyEn medium, RCMSEn short), FuzzyEn with n = 2 and the width estimated
+    # at 8 s (rule 3b): 45, 23 and 10 indices
     "tier_indices": {
         "short": {
             "length": 2,
-            "dimension": 4,  # 100% of the channels
-            "tolerance": 0.67,
+            "dimension": 4,  # 99.6% of the channels
+            "tolerance": 0.68,
             "indices": [
-                "AttEn", "BubbEn", "CJS", "DFA", "FC", "FI", "HFD", "Hjorth", "HjorthMobility", "Hurst", "IncrEn", "KFD",
-                "LL", "LLE", "LZC", "MFDFA_Mean", "MFDFA_Peak", "MIG", "MSWPEn", "NCCE", "NLD", "PFD", "PLZC", "PSDFD",
-                "PermEn", "PhasEn", "RQAE_DiagRec", "RQAE_Determinism", "RQAE_Divergence", "RQAE_L", "RQAE_Laminarity",
-                "RQAE_TrappingTime", "RQAE_W", "RR", "RangEn", "RatEn", "SDA", "SFD", "SVDEn", "WPEn",
+                "AttEn", "AvEn", "BubbEn", "CJS", "CoSiEn", "DFA", "DT", "FC", "FI", "HFD", "Hjorth",
+                "HjorthMobility", "Hurst", "IncrEn", "KFD", "LL", "LLE", "LZC", "MFDFA_Mean", "MFDFA_Peak", "MIG",
+                "MSWPEn", "NCCE", "NLD", "PFD", "PLZC", "PSDFD", "PermEn", "PhasEn", "RCMSEn", "RQAE_Determinism",
+                "RQAE_DiagRec", "RQAE_Divergence", "RQAE_L", "RQAE_Laminarity", "RQAE_TrappingTime", "RQAE_W", "RR",
+                "RangEn", "RatEn", "SDA", "SFD", "SVDEn", "SlopEn", "WPEn",
             ],
         },
         "medium": {
             "length": 8,
-            "dimension": 4,  # 93% of the channels
+            "dimension": 4,  # 93.5% of the channels
             "tolerance": 0.51,
+            # x SD, the width of fuzzy entropy with n = 2 (PARAMS["fuzzy"]["exponent"]): the median maximum of fuzzy
+            # approximate entropy at 8 s in the calibration sample (0.260; rule 3b), which the tier functions use
+            "fuzzy_width": 0.26,
             "indices": [
-                "AngEn", "ApEn", "AvEn", "CCE", "CPEn", "CWPEn", "CoSiEn", "DT", "DispEn", "K2En", "KLEn",
-                "MFDFA_Asymmetry", "MFDFA_Increment", "MFDFA_Width", "MSEn", "MSEnR", "RQAE_VMax", "RQAE_WEn", "SampEn", "SlopEn", "SpEn", "SyDyEn",
+                "AngEn", "ApEn", "CCE", "CD", "CPEn", "CREn", "CWPEn", "DiffEn", "DispEn", "FSI", "FuzzyEn", "K2En",
+                "KLEn", "MFDFA_Asymmetry", "MFDFA_Increment", "MFDFA_Width", "MSEn", "MSEnR", "RQAE_VMax", "RQAE_WEn",
+                "SampEn", "SpEn", "SyDyEn",
             ],
         },
         "long": {
             "length": 16,
-            "dimension": 5,  # 76% of the channels, 92% of the recording-average curves
+            "dimension": 5,  # 76% of the channels (m = 4 with a threshold of 10%)
             "tolerance": 0.60,
             "indices": [
-                "CD", "CREn", "DiffEn", "DistrEn", "EnofEn", "FSI", "GridEn", "MFDFA_Fluctuation", "MFDFA_Max", "PowEn",
-                "RotAsym", "Trev", "UDB", "WE",
+                "DistrEn", "EnofEn", "GridEn", "MFDFA_Fluctuation", "MFDFA_Max", "PowEn", "RotAsym", "Trev", "UDB",
+                "WE",
             ],
         },
     },
@@ -216,7 +251,7 @@ INDEX_TYPES = {
     **dict.fromkeys(
         ["SampEn", "ApEn", "K2En", "PermEn", "WPEn", "CPEn", "BubbEn", "IncrEn", "DispEn", "SyDyEn", "SlopEn", "SVDEn",
          "CoSiEn", "RangEn", "KLEn", "DistrEn", "AngEn", "PhasEn", "GridEn", "DiffEn", "PowEn", "CREn", "SpEn", "AttEn",
-         "RatEn", "EnofEn", "AvEn", "MSEn", "MSEnR", "CWPEn", "WE", "CCE", "NCCE", "MSWPEn"],
+         "RatEn", "EnofEn", "AvEn", "MSEn", "MSEnR", "CWPEn", "WE", "CCE", "NCCE", "MSWPEn", "FuzzyEn", "RCMSEn"],
         "Entropy",
     ),
     **dict.fromkeys(["FI", "FSI", "MIG", "FC"], "Information"),
@@ -713,7 +748,7 @@ def index_values(function, outputs, *args):
     return {k: float(values[k]) if np.isfinite(values[k]) else np.nan for k in outputs}
 
 
-def multiscale_entropy(signal, rescaled=False):
+def multiscale_entropy(signal, rescaled=False, refined=False):
     """Multiscale entropy (Costa et al., 2002): sample entropy of the coarse-grained signal at
     scales 1 to mse_scales, summarized as NeuroKit2's index (the area under the curve divided by
     the range of the scales), or NaN when the entropy of one of its scales is undefined (e.g., no
@@ -725,11 +760,19 @@ def multiscale_entropy(signal, rescaled=False):
     to it at coarse scales, where the entropy then tracks the power of the slow frequencies (in the
     pilot's 8-s windows, rho = 0.67-0.88 with relative delta and theta power at scales 15-20).
     With rescaled=True, the tolerance is mse_tolerance x the SD of each coarse-grained series
-    (Nikulin & Brismar, 2004; Kosciessa et al., 2020)."""
+    (Nikulin & Brismar, 2004; Kosciessa et al., 2020).
+
+    With refined=True (2026-11-25), the refined composite version (RCMSEn; Wu et al., 2014): at
+    each scale, the matches of the coarse-grained series starting at each of the first `scale`
+    samples are pooled before the logarithm, so that it is defined in more short windows (with
+    the tolerance of the window, as the standard version)."""
     settings = PARAMS["complexity"]
     m, r = settings["mse_dimension"], settings["mse_tolerance"]
+    if refined and rescaled:
+        raise ValueError("The rescaled refined composite version is not implemented")
     if not rescaled:
-        mse, info = nk.entropy_multiscale(signal, scale=settings["mse_scales"], dimension=m, tolerance=r)
+        method = "RCMSEn" if refined else "MSEn"
+        mse, info = nk.entropy_multiscale(signal, scale=settings["mse_scales"], dimension=m, tolerance=r, method=method)
         return mse if np.isfinite(info["Value"]).all() else np.nan
     scales = np.arange(1, settings["mse_scales"] + 1)
     values = []
@@ -742,6 +785,71 @@ def multiscale_entropy(signal, rescaled=False):
     if not np.isfinite(values).all():
         return np.nan
     return np.trapezoid(values, x=scales) / (scales[-1] - scales[0])
+
+
+def fuzzy_window(signal, dimension, widths, curves=False):
+    """Fuzzy entropy (FuzzyEn; Chen et al., 2007) for each exponent n of `widths` ({n: width}), as
+    NeuroKit2's entropy_fuzzy(signal, delay, dimension, tolerance=width^n, n=n), from the Chebyshev
+    distances between the centred embedded vectors, computed once for all exponents: the mean of
+    each vector is removed, and each pair of vectors is weighed by the membership
+    exp(-(d / width)^n) of its distance d. The memberships are computed in single precision (twice
+    as fast) and summed in double precision, which gives NeuroKit2's values within 1e-6. Returns
+    {"n<n>": FuzzyEn}.
+
+    With curves, also fuzzy approximate entropy (FuzzyApEn, NeuroKit2's entropy_fuzzy(...,
+    approximate=True)) at each width of PARAMS["fuzzy"]["width_values"] for each exponent of
+    PARAMS["fuzzy"]["exponents"], from the same distances, binned (PARAMS["fuzzy"]["bin"]), so that
+    all widths cost about one pass: {"curve_n<n>": values} and the width at which it is maximal,
+    refined as for approximate entropy ({"max_n<n>": width}; apen_maximum())."""
+    delay = PARAMS["embedding"]["dimension_delay"]
+    x = np.asarray(signal, dtype=float)
+    distances = {}
+    for m in (dimension, dimension + 1):
+        embedded = nk.complexity_embedding(x, delay=delay, dimension=m)
+        embedded = embedded - embedded.mean(axis=1, keepdims=True)
+        distances[m] = scipy.spatial.distance.cdist(embedded, embedded, "chebyshev")
+
+    def mean_similarity(d, width, n):  # Mean membership of the pairs of distinct vectors (the diagonal is 1)
+        s = d.astype(np.float32)
+        s /= np.float32(width)
+        power = s.copy() if n > 1 else s
+        for _ in range(n - 1):  # integer powers by products, much faster than np.power
+            power *= s
+        np.negative(power, out=power)
+        np.exp(power, out=power)
+        return (power.sum(dtype=np.float64) - len(power)) / (len(power) * (len(power) - 1))
+
+    out = {}
+    for n, width in widths.items():
+        # Sample entropy's templates at m: the first N - m delay vectors (those that exist at m + 1)
+        phi = mean_similarity(distances[dimension][:-delay, :-delay], width, n)
+        out[f"n{n}"] = -np.log(mean_similarity(distances[dimension + 1], width, n) / phi)
+    if curves:
+        settings = PARAMS["fuzzy"]
+        grid, exponents, size = np.array(settings["width_values"]), settings["exponents"], settings["bin"]
+
+        def phi(d):  # Mean log proportion of similar vectors (the vector itself included), for each n and width
+            rows = len(d)
+            n_bins = int(d.max() / size) + 1
+            index = (d / size).astype(np.int64)
+            np.fill_diagonal(index, n_bins)  # The vector itself: an extra bin, dropped (its membership is 1)
+            index += (np.arange(rows) * (n_bins + 1))[:, None]
+            counts = np.bincount(index.ravel(), minlength=rows * (n_bins + 1)).reshape(rows, n_bins + 1)[:, :n_bins]
+            centres = (np.arange(n_bins) + 0.5) * size
+            kernel = np.exp(-((centres[:, None] / np.tile(grid, len(exponents))) ** np.repeat(exponents, len(grid))))
+            return np.log((1 + counts @ kernel) / rows).mean(axis=0).reshape(len(exponents), len(grid))
+
+        apen = phi(distances[dimension]) - phi(distances[dimension + 1])
+        for n, scores in zip(exponents, apen):
+            out[f"curve_n{n}"] = scores
+            out[f"max_n{n}"] = apen_maximum(grid, scores)
+    return out
+
+
+def tier_setting(signal, key):
+    """A setting of the tier whose windows have the length of `signal` (PARAMS["tier_indices"])."""
+    length = round(len(signal) / PARAMS["sfreq"])
+    return next(tier[key] for tier in PARAMS["tier_indices"].values() if tier["length"] == length)
 
 
 # Outputs of recurrence quantification analysis (RQA) and multifractal DFA (MFDFA) kept as indices,
@@ -891,7 +999,10 @@ def complexity_in_windows(epochs, parameters, unembedded=True, indices=None, all
                         for name, f in embedded_outputs.items():
                             values = index_values(f, outputs[name], x, m)
                             row.update({f"Length_{name}_{o}_m{m}_{length}s": v for o, v in values.items()})
-    return pd.DataFrame([{"channel": c, "epoch": e, **v} for (c, e), v in rows.items()]).set_index(["channel", "epoch"])
+    # The index is built directly, so that a recording without a window of these lengths (e.g., no run of
+    # 12 clean epochs for 24 s) gives an empty table rather than an error (sub-061, 2026-11-06)
+    index = pd.MultiIndex.from_tuples(list(rows), names=["channel", "epoch"])
+    return pd.DataFrame(list(rows.values()), index=index)
 
 
 def added_indices():
@@ -972,15 +1083,80 @@ def complexity_long_tier(epochs):
     return complexity_in_windows(epochs, parameters, unembedded=False, indices=indices)
 
 
+def fuzzy_rcmse_indices():
+    """The indices added on 2026-11-25 (the user's request; left out on 2026-11-03 for their cost,
+    indices.md), in the format of complexity_indices(), for the tier functions (selected_indices()):
+    fuzzy entropy (FuzzyEn), with the exponent of the index (PARAMS["fuzzy"]["exponent"], n = 2) and
+    the width estimated at the length of its tier (PARAMS["tier_indices"][<tier>]["fuzzy_width"];
+    rules.md, rule 3b), and refined composite multiscale entropy (RCMSEn), with the scales, dimension
+    and tolerance of multiscale entropy. complexity_fuzzy() computes FuzzyEn by length, with the three
+    exponents and the curves of its width, and complexity_rcmse() RCMSEn. Keep one index per line."""
+    n = PARAMS["fuzzy"]["exponent"]
+    embedded = {
+        "FuzzyEn": lambda x, m: fuzzy_window(x, m, {n: tier_setting(x, "fuzzy_width")})[f"n{n}"],  # the width of its tier
+    }
+    others = {
+        "RCMSEn": lambda x: multiscale_entropy(x, refined=True),  # its own dimension, tolerance and scales, as MSEn
+    }
+    return {}, embedded, others, {}, {}, {}
+
+
+def complexity_fuzzy(epochs):
+    """Fuzzy entropy (FuzzyEn, 2026-11-25) in the windows of complexity_by_length() (the lengths
+    of PARAMS["by_length"], its dimensions, the fixed delay, the channels of the 10-20 system), for
+    each exponent n = 1, 2, 3 at the width of that length (PARAMS["fuzzy"]["widths"]), and, from
+    the same distances, the estimate of its width (rules.md, rule 3b): the width at which fuzzy
+    approximate entropy is maximal for each exponent, and its curve for the exponent of the index
+    (n = 2). Epoch-level, as complexity_by_length(): Length_FuzzyEn_n<n>_m<m>_<length>s,
+    Tolerance_MaxFuzzyApEn_n<n>_m<m>_<length>s and QC_FuzzyApEn_n2_m<m>_<length>s_w<100 width>
+    (rounded to 4 decimals), whose medians across windows are the channel's values in features.csv.
+    A function of its own, so that the cached indices are not computed again."""
+    by_length, settings = PARAMS["by_length"], PARAMS["fuzzy"]
+    epochs = epochs.copy().pick([ch for ch in by_length["channels"] if ch in epochs.ch_names])
+    data = epochs.get_data()  # (n_epochs, n_channels, n_times)
+    rows = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for length in by_length["lengths"]:
+            widths = {n: settings["widths"][n][length] for n in settings["exponents"]}
+            starts, n_epochs = window_starts(epochs, length)
+            for start in starts:
+                for channel, x in zip(epochs.ch_names, window(data, start, n_epochs)):
+                    row = rows.setdefault((channel, window_epoch(epochs, start)), {})
+                    for m in by_length["index_dimensions"]:
+                        try:
+                            values = fuzzy_window(x, m, widths, curves=True)
+                        except Exception:  # one failing window should not lose the recording
+                            values = {}
+                        for n in settings["exponents"]:
+                            value = values.get(f"n{n}", np.nan)
+                            row[f"Length_FuzzyEn_n{n}_m{m}_{length}s"] = value if np.isfinite(value) else np.nan
+                            row[f"Tolerance_MaxFuzzyApEn_n{n}_m{m}_{length}s"] = values.get(f"max_n{n}", np.nan)
+                        curve = values.get(f"curve_n{settings['exponent']}", np.full(len(settings["width_values"]), np.nan))
+                        for w, v in zip(settings["width_values"], np.round(curve, 4)):
+                            row[f"QC_FuzzyApEn_n{settings['exponent']}_m{m}_{length}s_w{round(w * 100)}"] = v
+    index = pd.MultiIndex.from_tuples(list(rows), names=["channel", "epoch"])
+    return pd.DataFrame(list(rows.values()), index=index)
+
+
+def complexity_rcmse(epochs):
+    """Refined composite multiscale entropy (RCMSEn, 2026-11-25) in the windows of
+    complexity_by_length() (its lengths, the channels of the 10-20 system). Epoch-level, with
+    the columns of complexity_by_length() (Length_RCMSEn_<length>s). A function of its own, so
+    that the cached indices are not computed again."""
+    indices = ({}, {}, {"RCMSEn": fuzzy_rcmse_indices()[2]["RCMSEn"]}, {}, {}, {})
+    return complexity_in_windows(epochs, dict.fromkeys(PARAMS["by_length"]["lengths"], []), indices=indices)
+
+
 def selected_indices(names):
-    """The indices of complexity_indices() and added_indices() whose names are in `names`, in their
-    format. For the functions with several outputs (RQA, MFDFA), <function>_<output> selects that
-    output, and the function is called once for all the selected ones."""
+    """The indices of complexity_indices(), added_indices() and fuzzy_rcmse_indices() whose names
+    are in `names`, in their format. For the functions with several outputs (RQA, MFDFA),
+    <function>_<output> selects that output, and the function is called once for all the selected ones."""
     selected = []
-    for k, (a, b) in enumerate(zip(complexity_indices(), added_indices())):
-        merged = {**a, **b}
-        if k == 5:  # outputs of each function: those of both, selected
-            merged = {f: [o for o in a.get(f, []) + b.get(f, []) if f"{f}_{o}" in names] for f in merged}
+    for k, parts in enumerate(zip(complexity_indices(), added_indices(), fuzzy_rcmse_indices())):
+        merged = {key: value for part in parts for key, value in part.items()}
+        if k == 5:  # outputs of each function: those of all, selected
+            merged = {f: [o for part in parts for o in part.get(f, []) if f"{f}_{o}" in names] for f in merged}
         elif k in (3, 4):  # functions with several outputs: kept if one of their outputs is selected
             merged = {f: v for f, v in merged.items() if any(n.startswith(f"{f}_") for n in names)}
         else:
@@ -1005,10 +1181,13 @@ def complexity_tier(epochs, tier):
         indices=selected_indices(settings["indices"]),
         all_channels=True,
     )
-    out = windows.groupby(level="channel", sort=False).median()
-    names = out.columns.str.replace(r"^Length_(.+?)(_m\d+)?_\d+s$", r"\1", regex=True)
+    # Reindexed on the channels, so that a recording without a window of this length has its channels
+    # with 0 windows (and missing indices)
+    out = windows.groupby(level="channel", sort=False).median().reindex(pd.Index(epochs.ch_names, name="channel"))
+    names = pd.Index(out.columns, dtype=object).str.replace(r"^Length_(.+?)(_m\d+)?_\d+s$", r"\1", regex=True)
     out.columns = [f"{INDEX_TYPES[n.split('_')[0]]}_{n}" for n in names]
-    out[f"QC_TierWindows_{length}s"] = windows.groupby(level="channel", sort=False).size()
+    n_windows = windows.groupby(level="channel", sort=False).size()
+    out[f"QC_TierWindows_{length}s"] = n_windows.reindex(out.index, fill_value=0) if len(n_windows) else 0
     return out
 
 
@@ -1088,7 +1267,7 @@ def embedding_features(epochs):
 
 
 FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_features, embedding_by_length, embedding_tiers, tier_short, tier_medium, tier_long]
-EPOCH_FEATURES = [complexity_by_length, complexity_tiers, complexity_added, complexity_long_tier]
+EPOCH_FEATURES = [complexity_by_length, complexity_tiers, complexity_added, complexity_long_tier, complexity_fuzzy, complexity_rcmse]
 
 
 # =============================================================================
@@ -1174,6 +1353,21 @@ def compute_feature(feature, referenced, entities):
     return df
 
 
+def retry(function, *args, attempts=10, wait=30):
+    """Call a function that reads the cache again after an I/O error: on Artemis, a node's Lustre
+    client is sometimes evicted, and its reads then fail ("Cannot send after transport endpoint
+    shutdown", errno 108) until it reconnects (four combines in a row on 2026-11-24)."""
+    for attempt in range(attempts):
+        try:
+            return function(*args)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(wait)
+
+
 def combine(files):
     """Merge the cached features of a recording, per channel and per epoch.
 
@@ -1181,7 +1375,7 @@ def combine(files):
     """
     channel, epochwise = [], []
     for file in files:
-        df = pd.read_csv(file)
+        df = retry(pd.read_csv, file)
         keys = [c for c in df.columns if c in IDENTIFIERS]
         df = df.set_index(keys)
         if "epoch" in keys:
@@ -1206,8 +1400,8 @@ def process(recording, bids_root, cache_dir, features, epochs_dir=None, preproce
     prefix = recording_prefix(recording["name"])
     cache_qc = cache_dir / f"{prefix}_qc.json"
     files = {feature: cache_dir / f"{prefix}_{feature}.csv" for feature in features}
-    qc = json.loads(cache_qc.read_text()) if cache_qc.exists() else {}
-    missing = [feature for feature, file in files.items() if not file.exists()]
+    qc = json.loads(retry(cache_qc.read_text)) if retry(cache_qc.exists) else {}
+    missing = [feature for feature, file in files.items() if not retry(file.exists)]
     if missing and "error" not in qc:
         entities = parse_entities(Path(recording["name"]))
         epochs, qc = read_cached_epochs(epochs_dir, prefix) if epochs_dir else (None, None)
@@ -1246,9 +1440,9 @@ def is_done(recording, cache_dir, features):
     """Whether a recording has all the features cached, or failed (and is not retried)."""
     prefix = recording_prefix(recording["name"])
     qc = cache_dir / f"{prefix}_qc.json"
-    if qc.exists() and "error" in json.loads(qc.read_text()):
+    if retry(qc.exists) and "error" in json.loads(retry(qc.read_text)):
         return True
-    return all((cache_dir / f"{prefix}_{feature}.csv").exists() for feature in features)
+    return all(retry((cache_dir / f"{prefix}_{feature}.csv").exists) for feature in features)
 
 
 def unique():

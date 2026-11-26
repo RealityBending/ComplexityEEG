@@ -84,6 +84,9 @@ def main():
         referenced = mf.rereference(epochs, "average")
         mf.complexity_by_length(referenced)
         mf.complexity_added(referenced)  # The indices added on 2026-11-05 (MFDFA again, timed with the other call)
+        # The indices added on 2026-11-25 (FuzzyEn with n = 2 and the width of its tier, as the tier functions compute
+        # it: the length of the windows must be that of a tier)
+        mf.complexity_in_windows(referenced, {length: [(m, None)]}, indices=mf.fuzzy_rcmse_indices())
         print(f"{recording['name']}: {len(times) - start} index values timed", flush=True)
 
     df = pd.DataFrame(times, columns=["index", "seconds"])

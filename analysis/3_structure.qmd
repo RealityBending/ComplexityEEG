@@ -78,7 +78,7 @@ tiers <- map(params$tier_indices, \(t) tibble(
 index_tier <- set_names(paste(tiers$length, "s"), tiers$index) # Window length of each index
 ```
 
-The complexity indices are computed in three tiers, each in the windows of the length from which all its indices order the participants as the longest windows do (see the [analysis of the window length](1_parameters.html#length-indices) and [`2_location.qmd`](2_location.html)), with the dimension and tolerance estimated at that length (@tbl-tiers). The tolerance is only used by sample, approximate and Kolmogorov entropy, all in the medium tier.
+The complexity indices are computed in three tiers, each in the windows of the length from which all its indices order the participants as the longest windows do (see the [analysis of the window length](1_parameters.html#length-indices) and [`2_location.qmd`](2_location.html)), with the dimension and tolerance estimated at that length (@tbl-tiers). The tolerance is only used by sample, approximate and Kolmogorov entropy, all in the medium tier. In this sample, the indices were computed with the tiers found on its first 60 participants (ρ ≥ 0.95 against 16-s windows); on all of it, the rules of [`rules.md`](rules.md) ([first report](1_parameters.html#tiers)) put AvEn, CoSiEn, DT and SlopEn in the short tier and CD, CREn, DiffEn and FSI in the medium one (short tolerance 0.68 SD), the tiers with which the structure of the other participants is to be computed.
 
 ```{r}
 #| label: tbl-tiers
@@ -90,7 +90,7 @@ tiers |>
   knitr::kable()
 ```
 
-This analysis uses the first `r n_distinct(df$participant_id)` participants of the Dortmund Vital Study (session 1). It is meant to establish the pipeline, not to interpret the results.
+This analysis uses the first `r n_distinct(df$participant_id)` participants of the Dortmund Vital Study (session 1), the calibration sample of the parameters (Studies 1 and 2 of the paper). It is meant to establish the pipeline, not to interpret the results: the structure (Study 3) is to be estimated on the other participants, so that it is not tested on the data the parameters were chosen on ([`rules.md`](rules.md)).
 
 ### Channel averaging
 
@@ -367,6 +367,7 @@ index_settings <- list(
   SpEn = "spectrum estimator", AttEn = character(), RatEn = c("binarization", "history length"),
   EnofEn = c("window", "bins"), AvEn = c("window", "bins"), MSEn = c("scales", "dimension", "tolerance"),
   MSEnR = c("scales", "dimension", "tolerance"),
+  FuzzyEn = c("delay", "dimension", "width", "exponent"), RCMSEn = c("scales", "dimension", "tolerance"), # Added on 2026-11-25
   FI = c("delay", "dimension"), FSI = "density estimator",
   CD = c("delay", "dimension", "radii"), HFD = "k max", KFD = character(), PFD = "binarization", DFA = c("scales", "detrending order"),
   MFDFA = c("scales", "detrending order", "q values"),

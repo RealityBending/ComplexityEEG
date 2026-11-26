@@ -1,0 +1,976 @@
+---
+title: "Recommendations for Complexity Neuroscience: How to Compute and Choose Entropy, Fractal and Nonlinear Indices for Resting-State EEG"
+shorttitle: "EEG Complexity"
+author:
+  - name: Dominique Makowski
+    orcid: 0000-0001-5375-9967
+    email: D.Makowski@sussex.ac.uk
+    url: https://realitybending.github.io/
+    corresponding: true
+    affiliations:
+      - id: "id1"
+        name: "University of Sussex"
+        department: "School of Psychology"
+        city: "Brighton"
+        country: "UK"
+        postal-code: "BN1 9RH"
+      - id: "id2"
+        name: "University of Sussex"
+        department: "Sussex Centre for Consciousness Science"
+author-note:
+  disclosures:
+    gratitude: null
+    study-registration: null
+    data-sharing: null
+    related-report: null
+    conflict-of-interest: null
+    financial-support: null
+    authorship-agreements: null
+abstract: |
+  TODO
+keywords:
+  - EEG
+  - complexity
+  - entropy
+  - fractal dimension
+  - time-delay embedding
+  - resting state
+supplemental-materials:
+  - "https://github.com/RealityBending/ComplexityEEG"
+date: today
+titlepage:
+  type: Research Article
+  # server: PsyArXiv
+  # doi: 10.31234/osf.io/xxxxx
+  # version: 1
+  status: Not peer reviewed
+  license: CC BY 4.0
+floatsintext: true
+numbered-lines: true
+bibliography: bibliography.bib
+mask: false
+lang: en
+format:
+  # Journal-style preprint by default; documentmode: man gives a plain APA manuscript
+  apaquasi-pdf: default
+editor_options:
+  chunk_output_type: console
+---
+
+<!--
+SCOPE AND FRAMING (notes for the write-up; not rendered)
+
+What this is. A follow-up of "The Structure of Chaos" (Makowski et al., 2022), which
+compared 112 complexity indices on simulated signals. Here, the indices are computed on
+human resting-state EEG, in three studies, one per report of analysis/ (split on
+2026-11-24, the user's decision; until then two studies, parameters and structure):
+
+1. Study 1 (analysis/1_parameters.qmd; drafted below): the choices that precede the
+   indices, as recommendations for computing complexity indices on EEG. The time-delay
+   embedding parameters (delay, dimension, tolerance), how they depend on the length of the
+   windows and on each other, and the length of the windows, which sorts the indices in
+   three tiers (by the rules of analysis/rules.md). The main message so far: the parameters
+   can be fixed for the population, but they must match the window length (and each
+   other), and the indices need windows of different lengths.
+2. Study 2 (analysis/2_location.qmd; Method and Results drafted below): whether the
+   differences between participants in each index are the same at all scalp locations,
+   i.e., whether the whole-scalp average of an index (Study 3) makes sense, and with which
+   reference.
+3. Study 3 (analysis/3_structure.qmd; not started): the structure of the indices
+   (Exploratory Graph Analysis), with the parameters of Study 1, and its robustness
+   (conditions, references, datasets).
+
+The studies stay in one paper (decided 2026-11-02): the outcome is one finite set of
+recommendations, for the parameters (this delay, this dimension, this tolerance, this
+window length, per tier), for the scalp locations and the reference, and for the indices
+(a few indices that map the different clusters of complexity), which reads best as one
+paper. The General Discussion ends with them, in one table. Studies 1 and 2 use the
+calibration sample (the first 108 participants), and Study 3 the other 500 (with the
+structure of all 608 as a sensitivity analysis), so that the structure is not tested on
+the data the parameters were chosen on (analysis/rules.md).
+
+Status (2026-11-24). The numbers come from the calibration sample, the first 108
+participants of the Dortmund Vital Study (session 1; 60 until 2026-11-24, 40 until
+2026-11-04), and update when the paper is rendered. The tiers and their parameters follow
+from the rules of analysis/rules.md (written on 2026-11-06, before the last 48 participants
+of the calibration sample were computed), applied by analysis/tiers.R, which the reports
+share. The delay and the tolerances by length were chosen on the first 10 (the pilot), and
+the dimension (m = 4) and its tolerance (0.51 SD) on the first 40 (2026-11-03). Since
+2026-11-05, the analysis by length is at 1, 2, 4, 6, 8, 12 and 16 s (2-10 s before; 16 s
+is the reference of the convergence), with m = 4 only. The prose that states directions
+and comparisons was checked against the calibration sample on 2026-11-24.
+- The parameters are estimated in all the 8-s windows (the medium tier), in all channels,
+  and by length in all the windows of each length (19 channels). The dimension and the
+  tolerance, and the parameters by length, were off from 2026-11-02 to 2026-11-03, when
+  they were only estimated in 3 windows per recording (they are slow); they are back,
+  in all windows, with a coarser grid of tolerances. The chosen values (m = 5, 0.66 SD,
+  and the tolerances by length) come from the 3-window estimates of the pilot. In all
+  windows, with 40 participants, they hold: the plateau starts at m = 5 in 86% of the
+  channels at 8 s (64% in the pilot), the optimal tolerance is 0.67 SD, and the tolerances
+  by length are 0.01-0.02 SD higher than those used, well within the flat top of
+  approximate entropy, so they were kept (not recomputed). The 2-s
+  epoch estimates were dropped on 2026-11-02 (they argued for m = 4 while the chosen
+  value is m = 5).
+- All the features were recomputed with NeuroKit2 4a7ca36 on 2026-11-03 (the audit of the
+  indices, and test II of the false neighbours with the Euclidean distance). The
+  false-neighbour curves now rise again after their minimum, and their plateau starts at
+  m = 4 at all lengths (83-99% of the channels), so m = 4 replaced m = 5 (2026-11-03),
+  with the optimal tolerance for m = 4 in the 8-s windows of the 40 participants (0.51 SD,
+  from embedding_by_length()); embedding_features() was recomputed with them. The prose
+  was checked against this run on 2026-11-03.
+- The analysis of the indices by length uses the optimal tolerance of each length and
+  dimension (decided 2026-11-02). Until the run of 2026-11-04, it also kept the usual
+  0.2 SD for comparison; it was dropped from the code and the paper on 2026-11-04 (the
+  user's decision: 0.2 SD is a heuristic from before estimation methods existed, and the
+  optimum is far from it, so a comparison adds little). The level
+  of the entropies by length is not interpreted (confounded with the tolerance matched to
+  the length; decided 2026-11-02).
+- Window length: one length (8 s) until 2026-11-05, then three tiers (the user's decision;
+  rules written on 2026-11-06, applied since 2026-11-24). The single length was conditional
+  on the indices that estimate a distribution, which need long windows once the tolerance
+  is matched (with 40 participants, the correlation dimension and differential entropy;
+  with 60 and 37 indices, 9 such indices, converging at 6-8 s). With 1-16 s and 62 indices
+  (2026-11-05), against 16-s windows, 47 indices converged by 4 s, while those of a
+  distribution mostly had not by 8 s and kept losing reliability in longer windows
+  (distribution entropy test-retest 0.81-0.84 at 1 s, 0.50-0.55 at 16 s), so that 8 s was
+  no longer a point of convergence for them, and the dimension bounded the length (m = 3 at
+  1 s, m = 4 from 2 to 8 s, m = 5 from 12 s on). Hence the tiers: short (2 s), medium (8 s)
+  and long (16 s, a convention), each with the dimension and tolerance estimated there; the
+  Study 1 Discussion argues for them.
+- "Fixing the parameters" applies to the indices that take the embedding as given. Indices
+  that vary a parameter by design (multiscale entropies over scales, Higuchi over k, DFA
+  over scales, the correlation dimension over radii) keep their own ranges, which Study 1
+  does not set. Not set here either: the symbolization, the Theiler window.
+- Multifractal DFA and recurrence quantification analysis, and multiscale entropy with a
+  rescaled tolerance, were added on 2026-11-04 (computed in the run pulled on 2026-11-05).
+  RQA was computed with the Euclidean and the Chebyshev distance (with which a recurrence
+  at m + 1 is a match of sample entropy); both gave the same indices (rho = 0.99-1.00
+  across windows but VMax and the divergence, 0.90-0.94) and the same convergence and
+  reliability (within 0.01 from 4 s on), so the Chebyshev distance was dropped on
+  2026-11-06 (one sentence of the paper can say so, from the 60 participants).
+- Fuzzy entropy and refined composite multiscale entropy were added on 2026-11-25, after
+  the calibration data were in (the paper says so), in a run of their own
+  (data/features/ds005385_fuzzy/, joined in the setup chunk). The width of fuzzy entropy
+  is chosen by rule 3b of analysis/rules.md (the maximum of fuzzy approximate entropy,
+  written before it was computed on the 108), n = 2 is fixed, and n = 1 and 3 show that the
+  choice does not matter. They are in the tiers (Table tiers) and Study 2, not in
+  tbl-windows (like the 21 indices added on 2026-11-05). They are not in the tier features
+  yet (Study 3).
+- Reference (decided 2026-11-06): the CSD for high-density montages (the reference-free
+  estimate), the linked mastoids for low-density ones (16-32 channels, where neither the
+  CSD nor the average reference is accurate); the argument and Study 3 use these two. The
+  average reference stays in the calibration sample (Studies 1 and 2), to back up the choice
+  (e.g., with it, time irreversibility, the up-down balance and cumulative residual
+  entropy change sign between frontal and posterior channels, so that their whole-scalp
+  average cancels out; analysis/2_location.qmd). Shown on 2026-11-26 (rule 6,
+  analysis/2_location.qmd): the mastoids are as reliable as the CSD and track the
+  signal-quality features no more (TP9/TP10 are near the neck muscles), but order the
+  participants differently (median rho with the CSD about 0.82), so they measure something
+  else rather than worse (the message in the comment of the Study 2 Discussion); the same
+  structure is for Study 3. The largest Lyapunov exponent
+  and multiscale entropy were added on 2026-11-03.
+- Possible additions: the direct test that fixing the parameters makes no difference to the
+  indices (8-s windows with a delay of 5, 7 and 9 samples, and with each channel's own
+  optimum: same ranking of participants?); complexity in short (1-2 s) vs. long (8-10 s)
+  windows, each with its own parameters, as two aspects of EEG complexity.
+- Study 3 also gets signal-quality features (Quality_: interpolated epochs, kurtosis,
+  amplitude variability, rejected epochs), as external markers of noise.
+- Reference figures and tables live in analysis/1_parameters.qmd; this paper only keeps
+  the ones that support the recommendations.
+-->
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)
+library(easystats)
+library(patchwork)
+
+path <- "../data/features/ds005385/"
+params <- jsonlite::read_json(paste0(path, "params.json"))
+ms <- 1000 / params$sfreq # Duration of a sample
+references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
+
+df <- read.csv(paste0(path, "features.csv"))
+# Fuzzy entropy and refined composite multiscale entropy (added on 2026-11-25), computed in a run of their own on
+# the same recordings and windows (channels of the 10-20 system), as in analysis/1_parameters.qmd: FuzzyEn with
+# n = 2 is the index (Length_FuzzyEn_m4_<L>s); n = 1 and 3 (FuzzyEn_n1, FuzzyEn_n3) only show whether n matters
+fuzzy_path <- "../data/features/ds005385_fuzzy/"
+fuzzy_index <- \(x) str_replace(x, "Length_FuzzyEn_n2_", "Length_FuzzyEn_")
+df <- left_join(df, rename_with(read.csv(paste0(fuzzy_path, "features.csv")), fuzzy_index), by = c("participant_id", "session", "task", "acquisition", "reference", "channel"))
+params_fuzzy <- jsonlite::read_json(paste0(fuzzy_path, "params.json"))$fuzzy
+new_indices <- c("FuzzyEn", "RCMSEn") # Not in this run's tiers (params$tier_indices); in the tier features of ds005385_tiers (Study 2)
+channels <- df |> # Channels present for all references (the mastoid channels are dropped with the mastoid reference)
+  summarise(n = n_distinct(reference), .by = channel) |>
+  filter(n == n_distinct(df$reference)) |>
+  pull(channel)
+df <- df |>
+  filter(channel %in% channels) |>
+  mutate(
+    reference = factor(reference, levels = names(references), labels = references),
+    task = if_else(task == "EyesClosed", "Eyes closed", "Eyes open")
+  )
+qc <- read.csv(paste0(path, "qc.csv"))
+participants <- read.delim("../data/ds005385/participants.tsv") |>
+  filter(participant_id %in% df$participant_id)
+# The other participants (Study 3), whose age and sex are compared with the calibration sample's (rules.md)
+others <- read.delim("../data/ds005385/participants.tsv") |>
+  filter(!participant_id %in% df$participant_id)
+samples_age <- wilcox.test(participants$age, others$age, exact = FALSE)
+samples_sex <- chisq.test(rbind(table(factor(participants$sex, c("F", "M"))), table(factor(others$sex, c("F", "M")))))
+apa_p <- \(p) if (p < 0.001) "< .001" else paste("=", sub("^0", "", sprintf("%.2f", p)))
+describe_age <- \(x) sprintf("median age %.0f years, IQR %.0f–%.0f", median(x$age), quantile(x$age, 0.25), quantile(x$age, 0.75))
+
+lengths <- unlist(params$by_length$lengths)
+dimensions <- unlist(params$by_length$dimensions)
+index_dimensions <- unlist(params$by_length$index_dimensions %||% params$by_length$dimensions) # Of the indices: m = 4 only since 2026-11-04
+
+chosen <- params$complexity$window_length # Window length of the complexity indices (s)
+
+# The rules of the calibration (analysis/rules.md), shared with the reports: plateau_start() (the start
+# of the plateau of a false-neighbour curve: the first dimension after which one more dimension removes
+# less than 5% of the remaining false neighbours), and the convergence and tiers of the indices
+source("../analysis/tiers.R")
+df$Dimension_Plateau <- plateau_start(df, "QC_FNN_m") # In the windows of the complexity indices (all channels)
+for (L in lengths) { # By length (channels of the 10-20 system; NA in the others)
+  df[[paste0("Dimension_Plateau_", L, "s")]] <- plateau_start(df, paste0("QC_FNN_", L, "s_m"))
+}
+by_length <- filter(df, channel %in% params$by_length$channels) # Channels of the analyses by length
+
+source("../analysis/figures.R") # The figures of the paper are those of the reports (analysis/)
+
+# Formatting of inline values
+f2 <- function(x) sprintf("%.2f", x)
+f2_range <- function(x) if (f2(min(x)) == f2(max(x))) f2(min(x)) else paste0(f2(min(x)), "–", f2(max(x)))
+f0 <- function(x) sprintf("%.0f", x)
+and_list <- function(x) if (length(x) < 2) paste(x) else paste0(paste(x[-length(x)], collapse = ", "), " and ", x[length(x)])
+pc <- function(x, digits = 0) paste0(sprintf(paste0("%.", digits, "f"), 100 * x), "%")
+pc_range <- function(x) if (pc(min(x)) == pc(max(x))) pc(min(x)) else paste0(pc(min(x)), "–", pc(max(x)))
+```
+
+# Introduction
+
+TODO.
+
+<!--
+Outline:
+- Complexity indices (entropy, fractal dimensions, information measures) are increasingly
+  computed on EEG, often interchangeably, with parameters taken from defaults or from other
+  signals (e.g., r = 0.2 SD, proposed for m = 2 on heart rate).
+- Most of them reconstruct the state space of the signal (time-delay embedding), which
+  requires a delay, a dimension, and often a tolerance, and all depend on the length of the
+  signal. These choices are rarely examined, let alone reported.
+- The Structure of Chaos (Makowski et al., 2022): 112 indices on simulated signals cluster in
+  a few dimensions. Whether this holds for the EEG is unknown.
+- Present study: Study 1, recommendations for the parameters (and the window length of each
+  tier of indices); Study 2, whether the indices differ between scalp locations (and
+  references), i.e., whether a whole-scalp value makes sense; Study 3, the structure of the
+  indices with these parameters.
+-->
+
+# General Method
+
+## Dataset
+
+The data come from the Dortmund Vital Study [@getzmann2024resting], an open-access dataset (OpenNeuro ds005385, CC0) of healthy adults aged 20 to 70 years. Each participant was recorded at rest for 3 min with the eyes closed and 3 min with the eyes open, before and after a cognitive battery of about 2 h, with 64 active electrodes (BrainProducts actiCAP) at 1000 Hz, referenced online to FCz. Studies 1 and 2 use the first session of a calibration sample, the first `r nrow(participants)` participants (by identifier; `r sum(participants$sex == "F")` women, `r round(100 * mean(participants$sex == "F"))`%; `r describe_age(participants)`, range `r min(participants$age)`–`r max(participants$age)`), that is, `r nrow(qc)` recordings (2 conditions × 2 recordings per participant). Study 3 uses the other `r nrow(others)` participants (`r sum(others$sex == "F")` women, `r round(100 * mean(others$sex == "F"))`%; `r describe_age(others)`, range `r min(others$age)`–`r max(others$age)`), so that the structure of the indices is not estimated on the data their parameters were chosen on. The two samples did not differ in age (Wilcoxon rank-sum test, *p* `r apa_p(samples_age$p.value)`) or sex ($\chi^2$ test, *p* `r apa_p(samples_sex$p.value)`). The rules by which the parameters were chosen were written before the last `r nrow(participants) - 60` participants of the calibration sample were computed (the code repository has them, with the date).
+
+<!-- TODO: the replication datasets. -->
+
+## Preprocessing
+
+The recordings were preprocessed with MNE-Python [@gramfort2013meg]. Each recording was cropped to `r params$max_duration` s, after dropping its first and last `r params$crop_edges` s, so that all recordings had the same length. The online reference (FCz) was added back as a flat channel, so that its activity is recovered by re-referencing. The signals were band-pass filtered between `r params$l_freq` and `r params$h_freq` Hz (FIR filter, with a `r params$h_trans_bandwidth`-Hz upper transition band that removes the 50-Hz line noise) and resampled to `r params$sfreq` Hz. The high-pass removes the slow drifts of the DC-coupled amplifier, and the low-pass limits muscle activity, which dominates the scalp EEG above 30 Hz and would drive the complexity indices.
+
+Bad channels (robust *z*-score of their log amplitude above `r params$bad_channel_z`, after a temporary median reference) were interpolated, and the signals re-referenced to the average. Ocular artefacts were removed with an independent component analysis (`r params$ica_n_components` components): as there are no EOG channels, the components correlating above `r params$eog_threshold` with the frontopolar channels (blinks) or with a bipolar F8 − F7 channel (horizontal eye movements) were removed. The signals were then cut into `r params$epoch_duration`-s epochs, and bad epochs repaired or rejected with autoreject [@jas2017autoreject], which learns a peak-to-peak threshold for each channel by cross-validation: in each epoch, the bad channels are interpolated, unless there are too many, in which case the epoch is rejected. Recordings with more than `r pc(params$max_prop_rejected)` of rejected epochs were to be excluded.
+
+On average, `r pc(mean(qc$prop_epochs_rejected), 1)` of the epochs were rejected (at most `r pc(max(qc$prop_epochs_rejected))` in a recording), and no recording was excluded. As interpolated signals are smoother, which matters for complexity indices, we report the proportion of interpolated channels in the kept epochs: `r pc(median(qc$prop_interpolated))` (median; interquartile range `r pc(quantile(qc$prop_interpolated, 0.25))`–`r pc(quantile(qc$prop_interpolated, 0.75))`).
+
+The clean epochs were then re-referenced to the current source density (CSD; spherical-spline surface Laplacian), which is reference-free and attenuates the activity spread by volume conduction, and to the linked mastoids (the average of TP9 and TP10, which were then dropped). They correspond to two situations. High-density montages allow the CSD, the reference-free estimate. With low-density montages (e.g., 16 or 32 channels), neither the CSD nor the average reference is accurate, and the linked mastoids are the usual choice, so that the question is whether they are good enough. In Studies 1 and 2, the signals were also re-referenced to the average, the most common reference with high-density montages, for comparison. All references use the same clean epochs, so that only the reference differs. The analyses use the `r length(channels)` channels present for all references.
+
+## Software
+
+The preprocessing and the complexity analyses were run in Python 3.13, with MNE-Python 1.12 [@gramfort2013meg], autoreject 0.5 [@jas2017autoreject] and NeuroKit2 [@makowski2021neurokit2] (development version, commit a8fa749, which includes our corrections of its false nearest neighbours criterion and of several complexity indices), and the statistical analyses in R, with the *tidyverse* and *easystats* packages. The code is available at <https://github.com/RealityBending/ComplexityEEG>.
+
+# Study 1: Parameters of the Complexity Indices
+
+Most complexity indices are computed on a reconstruction of the state space of the signal: the time-delay embedding, in which each point is a vector of *m* values of the signal, separated by a delay τ. Many of them then count the pairs of vectors that are closer than a tolerance *r*. These three parameters can be fixed for all signals or optimized for each, and they depend on the length of the windows the indices are computed on. Study 1 examines how variable their optimal values are, between participants, conditions, references and channels, and how they depend on the length of the windows and on each other, so as to recommend values for the EEG.
+
+## Method
+
+### Delay
+
+The optimal delay was estimated in each `r chosen`-s window (the length of the medium tier, see Tiers; the other lengths are in Window Length) as the first local minimum of the mutual information between the signal and its delayed version [@fraser1986independent], for delays of 1 to `r params$embedding$delay_max` samples (`r ms` to `r params$embedding$delay_max * ms` ms). Unlike autocorrelation-based methods, which only reflect the power spectrum, mutual information also captures nonlinear dependence. The optimal delay of a channel is the median across its windows.
+
+### Dimension
+
+When a dimension is added to the embedding, the neighbours that were only close because the space was too small (false nearest neighbours) move apart [@kennel1992determining]. The proportion of false nearest neighbours was computed for *m* = 1 to `r params$embedding$dimension_max`, with a delay fixed for all signals (the median optimal delay, see Results), as the complexity indices will be. For a deterministic, low-dimensional system, this proportion drops to about 0 at the sufficient dimension. For a stochastic signal, it drops to a floor above 0, and the sufficient dimension is where it reaches the floor. A neighbour is false when the new coordinate moves it away (test I), or when its distance in *m* + 1 dimensions is large relative to the SD of the signal (test II). As test II uses the Euclidean distance, which grows with the number of coordinates, it flags more neighbours in high dimensions, so that the proportion rises again after its minimum. NeuroKit2's criterion, the first dimension at which the proportion falls below 1.85 times its minimum (or 2%), can take the elbow of the curve, before its minimum. We therefore took the start of the plateau: the first dimension after which one more dimension removes less than 5% of the remaining false neighbours (a rise counting as plateau). The curves were computed in all the `r chosen`-s windows, in all channels, and the curve of a channel is the median across its windows, from which its plateau is taken.
+
+### Tolerance
+
+As the tolerance increases, approximate entropy [@pincus1991approximate] rises from about 0 (each vector only matches itself) to a maximum, then falls (all vectors match). The tolerance at which it is maximal is a data-driven choice of *r* [@lu2008automatic]. Approximate entropy was computed for `r length(params$complexity$tolerance_values)` tolerances from `r first(params$complexity$tolerance_values)` to `r last(params$complexity$tolerance_values)` SD, 0.04 SD apart between 0.44 and 0.88 SD (where the optima fell in a pilot sample) and further apart outside, and the maximum was refined with the parabola through the largest value and its two neighbours, on standardized signals, with the fixed delay, in all the `r chosen`-s windows (all channels), and the curve of a channel is the median across its windows.
+
+### Width of Fuzzy Entropy
+
+Fuzzy entropy [FuzzyEn, @chen2007characterization] is computed as sample entropy, but the mean of each embedded vector is removed, and each pair of vectors is weighted by a membership exp(−(*d*/*w*)^*n*^) of its distance *d*, rather than counted when *d* is below a tolerance. It therefore has two parameters in place of the tolerance: the width *w* (in SD of the signal) and the exponent *n*, which sets the shape of the membership (NeuroKit2 takes them as a tolerance *r* = *w*^*n*^ and *n*, by default *r* = 0.2 and *n* = 1). Its approximate version, fuzzy approximate entropy, has a maximum over the width, as approximate entropy has over the tolerance, so the width was chosen in the same way: fuzzy approximate entropy was computed for `r length(params_fuzzy$width_values)` widths from `r first(unlist(params_fuzzy$width_values))` to `r last(unlist(params_fuzzy$width_values))` SD, with the fixed delay and *m* = `r index_dimensions[1]`, in all the windows of each length (see Window Length), and the width at its maximum was refined with a parabola, as above. The exponent was fixed at *n* = 2 [@chen2007characterization], since it is the shape of the membership, which the signal does not determine, and fuzzy entropy was also computed with *n* = 1 and 3, each with its own width, to test whether this choice matters. This rule was written after the data of the calibration sample were in, but before fuzzy entropy was computed on them.
+
+### Window Length
+
+The complexity indices may depend on the length of the windows they are computed on, and so may their parameters. The indices were computed at lengths of `r paste(lengths, collapse = ", ")` s, in all the non-overlapping windows of each length, which cover the recording, so that the total amount of data is about the same for all lengths and only the length of the windows differs. The windows are made of consecutive clean epochs, so that none spans a rejected epoch, and each was standardized. To limit the computation time, only the `r length(params$by_length$channels)` channels of the 10–20 system were used. The value of a channel is the median across its windows, and the channels were averaged (one value per recording and reference).
+
+The parameters (delay, dimension, and tolerance for *m* = `r paste(dimensions, collapse = " and ")`) were estimated in all the windows of each length, in the same channels, and the estimate of a channel is the median across its windows.
+
+Thirty-eight indices were computed, and those of two functions that give several (below): the univariate indices of NeuroKit2 whose code we audited (and corrected where needed), except those that are not indices of a signal on their own (e.g., the Shannon entropy of symbols, the building block of several others). Twenty use the embedding, with the fixed delay and *m* = `r paste(index_dimensions, collapse = " and ")`: sample entropy [SampEn, @richman2000physiological], approximate entropy [ApEn, @pincus1991approximate] and Kolmogorov entropy [K2En, @grassberger1983estimation]; permutation entropy [PermEn, @bandt2002permutation] and its weighted [WPEn, @fadlallah2013weighted] and conditional [CPEn, @unakafov2014conditional] versions, bubble entropy [BubbEn, @manis2017bubble], increment entropy [IncrEn, @liu2016increment], computed on the differences between consecutive samples with a resolution *q* of `r params$complexity$incren_q` (the largest that leaves fewer possible patterns than vectors, rather than the default of 4, with which almost every pattern was unique), dispersion [DispEn, @rostaghi2016dispersion] and symbolic dynamic entropy [SyDyEn, @li2017fault], with `r params$complexity$dispen_c` classes and `r params$complexity$sydyen_c` symbols by the same rule, and slope entropy [SlopEn, @cuesta2019slope]; singular value decomposition entropy [SVDEn, @roberts1999temporal], cosine similarity [CoSiEn, @chanwimalueang2017cosine] and range [RangEn, @omidvarnia2018range] entropy, whose tolerances are on normalized distances rather than in SD (NeuroKit2's default of 0.2), Kozachenko–Leonenko (KLEn), distribution [DistrEn, @li2015assessing] and angular [AngEn, @nardelli2022comeda] entropy; Fisher information [FI, @roberts1999temporal], the correlation dimension [CD, @grassberger1983measuring] and the largest Lyapunov exponent (LLE, with the method of @rosenstein1993practical, since NeuroKit2's default found no linear part in the divergence of most EEG windows). Phase [PhasEn, @rohila2019phase] and grid [GridEn, @yan2019novel] entropy use the delay only. Sixteen use neither: differential entropy (DiffEn, of the distribution of the values, with the estimator of @ebrahimi1994two at all lengths), entropy power [PowEn, @shannon1948mathematical], cumulative residual [CREn, @rao2004cumulative], spectral [SpEn, @inouye1991quantification] and attention [AttEn, @yang2023classification] entropy, the entropy rate [RatEn, @crutchfield2003regularities], entropy of entropy [EnofEn, @hsu2017entropy], multiscale entropy [@costa2002multiscale; @costa2005multiscale], with the tolerance of the window at all scales (MSEn) or rescaled to the SD of each coarse-grained series [MSEnR, @nikulin2004comment; @kosciessa2020standard], so that its coarse scales do not track the power of the slow frequencies, Fisher–Shannon information [FSI, @vignat2003analysis], Higuchi's [HFD, @higuchi1988approach], Katz's [KFD, @katz1988fractals] and Petrosian's [PFD, @petrosian1995kolmogorov] fractal dimensions, the exponent of the detrended fluctuation analysis [DFA, @peng1994mosaic], Lempel-Ziv complexity [LZC, @lempel1976complexity] and Hjorth's complexity [@hjorth1970eeg]. Two functions give several indices each. Recurrence quantification analysis [RQAE, @webber1994dynamical; @marwan2007recurrence], with the fixed delay and *m* = `r paste(index_dimensions, collapse = " and ")`, at a recurrence rate of 1%, with the Euclidean distance, gives nine: the determinism, the mean length of the diagonal lines (L) and the divergence (the inverse of the longest), the laminarity, the trapping time and the longest vertical line (VMax), the mean recurrence time (W) and its entropy (WEn), and the slope of the recurrence rate of the diagonals (DiagRec). Multifractal DFA [@kantelhardt2002multifractal], with the scales of DFA, gives six: the width, peak, mean, asymmetry, fluctuation and increment of its singularity spectrum. Higuchi's *k*~max~ was fixed at `r params$complexity$higuchi_kmax`, the DFA scales at `r params$complexity$dfa_scales[[1]] * ms` to `r params$complexity$dfa_scales[[2]] * ms` ms, and the scales of multiscale entropy at 1 to `r params$complexity$mse_scales` samples (with *m* = `r params$complexity$mse_dimension` and `r params$complexity$mse_tolerance` SD), so that all lengths allow them (the defaults of NeuroKit2 change with the length of the windows). Sample, approximate and Kolmogorov entropy used the optimal tolerance of each length and dimension, fixed for the population (the median optimal tolerance of the first 10 participants at 2–8 s, and at 1, 12 and 16 s, extrapolated from the medians of the first 60 participants at 2–10 s, linearly in the log of the length: with *m* = `r params$complexity$dimension`, from `r first(params$by_length$tolerances[[as.character(params$complexity$dimension)]])` SD in `r min(lengths)`-s windows to `r last(params$by_length$tolerances[[as.character(params$complexity$dimension)]])` SD in `r max(lengths)`-s windows). Twenty-one indices were added later: the univariate indices of the other functions we audited, and those of the parsimonious selection of @makowski2022structure that were not computed yet. Five use the embedding: conditional weighted permutation entropy (CWPEn), permutation Lempel-Ziv complexity [PLZC, @bai2015permutation], the Jensen–Shannon statistical complexity [CJS, @rosso2007distinguishing], and the mean information gain (MIG) and fluctuation complexity (FC) of @bates1993measuring. The others use the delay or neither: the Hurst exponent [@hurst1951long], with the correction of @anis1976expected, on the scales of DFA, standardized dispersion analysis [SDA, @eke2000physiological], the fractal dimension from the slope of the power spectrum [PSDFD, @voss1988fractals], the normalized length density [NLD, @kalauzi2009extracting], the line length [LL, @esteller2001line], Sevcik's fractal dimension (SFD), the relative roughness [RR, @marmelat2012relative], the decorrelation time [DT, @mormann2005predictability; @teixeira2011epilab], the logarithm of the Wiener entropy [WE, @tchernichovski2000procedure], or spectral flatness [@johnston1988transform], time irreversibility [Trev, the skewness of the increments, @schreiber2000surrogate] and two ordinal contrasts of the patterns of three samples [the up–down balance, UDB, and the rotational asymmetry, RotAsym, @bandt2023statistics], the corrected conditional entropy [CCE, @porta1998measuring] and its normalized version (NCCE), multiscale weighted permutation entropy (MSWPEn, on the scales of multiscale entropy), and the maximum of the singularity spectrum of multifractal DFA. Two common indices, left out at first for their cost, were added after the data of the calibration sample were in: fuzzy entropy (FuzzyEn, with *n* = 2 and the median optimal width of the first 10 participants at 2 and 8 s, extrapolated to the other lengths linearly in the log of the length; see Width of Fuzzy Entropy), and refined composite multiscale entropy [RCMSEn, @wu2014analysis], with the scales, dimension and tolerance of multiscale entropy, which pools the matches of the coarse-grained series that start at each sample of a scale, so that fewer windows are undefined. With Hjorth's mobility and the average entropy (AvEn) of entropy of entropy, two other outputs of the functions above, the study has `r n_distinct(c(unlist(map(params$tier_indices, "indices")), new_indices))` indices. <!-- References (added 2026-11-25, each checked on Crossref): still missing, KLEn (Kozachenko & Leonenko, 1987, Problems of Information Transmission 23(2), 9-16, not in Crossref) and SFD (Sevcik, 1998, Complexity International 5, no DOI; arXiv:1003.5266). CWPEn and MSWPEn have no reference of their own in NeuroKit2 (weighted permutation entropy with the conditional entropy of ordinal patterns, and over the scales of multiscale entropy). Also in bibliography.bib, not cited yet: lamberti2004intensive (the original Jensen-Shannon complexity), zanin2012permutation (review), eke2002fractal and hasselman2013when (PSDFD, SDA), james2003extracting (FI), costa2005broken (Trev). -->
+
+For each index, the effect of the window length was assessed in three ways. The *level* is the change of the value with the length. The *convergence* is whether the participants keep the same order as with the longest windows: the rank correlation (Spearman's ρ) across participants between each length and `r max(lengths)` s, computed for each condition, recording and reference, and averaged. The *reliability* is how consistently each length orders the participants: between the first and second halves of each recording (split-half, corrected with the Spearman–Brown formula), and between the recordings before and after the cognitive battery, about 2 h apart (test–retest).
+
+### Tiers
+
+As the indices may need windows of different lengths, each was computed at the length from which it ordered the participants as the longest windows did, with the parameters estimated from the signal at that length. The rules were written before the last `r nrow(participants) - 60` participants of the calibration sample were computed, so that the tiers and their parameters follow from its data without being tuned on them. An index had *converged* at a length when the lower bound of the 95% bootstrap interval of its convergence (2,000 samples of participants, drawn with replacement) was above 0.90, for the reference with the lowest convergence; its convergence length is the shortest length from which it had converged at all lengths up to `r max(lengths[lengths < max(lengths)])` s. The bound, rather than the point estimate, states a minimum convergence in the population, whatever the size of the sample. The indices fall in three tiers: short (convergence length of 1 or 2 s), medium (4, 6 or 8 s) and long (12 s, or none). The short and medium tiers were computed at the longest convergence length of their indices. The long tier has no convergence length, since its convergence moves with the reference length (in the first 60 participants, against windows of up to 32 s), so it was computed in `r params$tiers$long_length`-s windows, a convention that keeps about 10 windows per recording. Each tier then took the delay, the dimension and the tolerance estimated at its length (in the channels of the 10–20 system, pooled across recordings, conditions and references): the delay stayed at `r params$embedding$dimension_delay * ms` ms unless the median optimal delay differed from it by more than a sample, the dimension was the most frequent start of the plateau of the false-neighbour curves, and the tolerance the median optimal tolerance for that dimension, rounded to 0.01 SD. The parameters were never chosen from how the indices behave, which would be circular.
+
+## Results
+
+```{r}
+#| label: results-parameters
+
+# Delay (in the windows of the complexity indices, all channels)
+delay <- df |>
+  mutate(Delay = Embedding_Delay * ms) |>
+  summarise(Median = median(Delay, na.rm = TRUE), Low = quantile(Delay, 0.25, na.rm = TRUE), High = quantile(Delay, 0.75, na.rm = TRUE), .by = reference)
+delay_by_length <- by_length |> # Largest change of the median delay of a reference across lengths
+  select(reference, matches("^Delay_Fraser1986_\\d+s$")) |>
+  pivot_longer(-reference, names_to = "length", names_pattern = "(\\d+)s", names_transform = as.integer) |>
+  summarise(Median = median(value, na.rm = TRUE) * ms, .by = c(reference, length)) |>
+  summarise(Spread = max(Median) - min(Median), .by = reference)
+
+# Dimension: false-neighbour curves in the windows of the indices (all channels; mean of the
+# channels of each recording): their floor, and the plateau of the recording-average curves
+fnn <- df |>
+  summarise(across(matches("^QC_FNN_m\\d+$"), \(x) mean(x, na.rm = TRUE)), .by = c(participant_id, task, acquisition, reference)) |>
+  pivot_longer(starts_with("QC_FNN_m"), names_to = "m", names_prefix = "QC_FNN_m", names_transform = as.integer)
+fnn_floor <- fnn |>
+  summarise(Floor = min(value), .by = c(participant_id, task, acquisition, reference)) |>
+  summarise(Floor = median(Floor), .by = task)
+recording_plateau <- fnn |>
+  pivot_wider(names_from = m, values_from = value, names_prefix = "QC_FNN_m") |>
+  plateau_start("QC_FNN_m")
+plateau_chosen <- function(m, gain = 0.05) mean(plateau_start(df, "QC_FNN_m", gain) == m, na.rm = TRUE) # Channels, by threshold
+elbow_chosen <- function(m) mean(round(df$Dimension_FNN) == m, na.rm = TRUE) # NeuroKit2's criterion
+fnn_median <- summarise(fnn, value = median(value), .by = c(task, m)) # Median of the recordings
+fnn_closed <- function(m) fnn_median$value[fnn_median$task == "Eyes closed" & fnn_median$m == m]
+
+# Dimension by length (channels of the 10-20 system): the curves (mean of the channels of each
+# recording, median across recordings)
+fnn_length <- by_length |>
+  select(participant_id, task, acquisition, reference, channel, matches("^QC_FNN_\\d+s_m")) |>
+  pivot_longer(matches("^QC_FNN_\\d+s_m"), names_to = c("length", "m"), names_pattern = "QC_FNN_(\\d+)s_m(\\d+)", names_transform = as.integer) |>
+  summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, length, m)) |>
+  summarise(value = median(value), .by = c(length, m))
+fnn_at <- function(L, m) fnn_length$value[fnn_length$length == L & fnn_length$m == m]
+plateau <- function(L, m) mean(by_length[[paste0("Dimension_Plateau_", L, "s")]] == m, na.rm = TRUE)
+elbow <- function(L, m) mean(round(by_length[[paste0("Dimension_FNN_", L, "s")]]) == m, na.rm = TRUE) # NeuroKit2's criterion
+
+# Tolerance by length and dimension (channel level)
+tolerance <- expand_grid(m = dimensions, length = lengths) |>
+  mutate(data = map2(m, length, \(m, L) {
+    tibble(
+      r = by_length[[sprintf("Tolerance_MaxApEn_m%d_%ds", m, L)]],
+      max = by_length[[sprintf("QC_ApEnMax_m%d_%ds", m, L)]],
+      at_02 = by_length[[sprintf("QC_ApEn_m%d_%ds_r20", m, L)]]
+    )
+  })) |>
+  unnest(data) |>
+  summarise(r = median(r, na.rm = TRUE), max = median(max, na.rm = TRUE), ratio = median(at_02 / max, na.rm = TRUE), at_02 = median(at_02, na.rm = TRUE), .by = c(m, length)) |>
+  mutate(heuristic = 0.2811 * (m - 1) + 0.0049 * log(length * params$sfreq) - 0.02 * (m - 1) * log(length * params$sfreq))
+tol <- function(m, L, column = "r") tolerance[[column]][tolerance$m == m & tolerance$length == L]
+m_chosen <- params$complexity$dimension
+m_other <- setdiff(dimensions, m_chosen) # The dimension compared with it
+chosen_r <- df$Embedding_Tolerance # In the windows of the indices (all channels)
+```
+
+```{r}
+#| label: fig-parameters
+#| fig-cap: "Choice of the Embedding Parameters and Their Dependence on the Window Length"
+#| apa-twocolumn: true
+#| apa-note: "Each column is a parameter. Top: the curves it is chosen from, in the 8-s windows (the medium tier), with the CSD (the other references give similar curves): the curve of each recording (mean of its channels; grey lines), their median (pink line), and above, the distribution of the optimal values of the channels (the first minimum of the mutual information, the start of the plateau of the false-neighbour curve, and the tolerance at which approximate entropy is maximal, with m = 4). The false-neighbour curves are shifted so that the minimum of each is at 0. Bottom: the optimal values of the channels by window length, with all references, pooled across recordings (half-violins; histograms for the dimension), with their medians (points) and 50% and 90% intervals (lines); the tolerance is that of m = 4. Dashed lines: the values fixed for all signals (bottom: the delay only, since the dimension and the tolerance are estimated at the length of each tier). Dotted line: the usual tolerance of 0.2 SD. The delays (top and bottom) and the mutual information are on a log scale."
+#| fig-width: 7
+#| fig-height: 8.5
+#| warning: false
+
+plot_parameters(df) # analysis/figures.R, also in analysis/1_parameters.qmd (warning: patchwork's "annotation$theme is not a valid theme", harmless)
+```
+
+### Delay
+
+The mutual information had a clear first minimum (@fig-parameters, top), and its position was similar across participants, conditions and recordings. The optimal delay was `r f0(delay$Median[delay$reference == "CSD"])` ms with the CSD (median of the channels; interquartile range `r f0(delay$Low[delay$reference == "CSD"])`–`r f0(delay$High[delay$reference == "CSD"])` ms), which emphasizes faster, more local activity, and `r f0(delay$Median[delay$reference == "Linked mastoids"])` ms with the linked mastoids (`r f0(delay$Median[delay$reference == "Average"])` ms with the average reference). The differences between participants mostly followed their spectra (e.g., the strength and frequency of the alpha rhythm) and the condition, rather than being idiosyncratic. We therefore fixed the delay for all signals at `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms): the median optimal delay of the first 10 participants, first estimated in 2-s epochs, within a sample of its median in the `r chosen`-s windows (`r f0(median(df$Embedding_Delay * ms, na.rm = TRUE))` ms).
+
+The delay did not depend on the length of the windows: between windows of `r min(lengths)` and `r max(lengths)` s, the median of each reference changed by at most `r f0(max(delay_by_length$Spread))` ms (a sample is `r ms` ms; @fig-parameters, bottom). Its spread across channels did not shrink in longer windows either, so that the differences between channels are not due to the shortness of the signal.
+
+### Dimension
+
+In the `r chosen`-s windows, the proportion of false nearest neighbours fell steeply up to *m* = 4, was about the same at *m* = 5, and rose again from *m* = 6, whatever the participant, condition or reference (@fig-parameters, top; with the eyes closed, `r pc(fnn_closed(4), 1)` at *m* = 4, `r pc(fnn_closed(5), 1)` at *m* = 5 and `r pc(fnn_closed(10))` at *m* = 10). The floor was well above 0 (`r pc(fnn_floor$Floor[fnn_floor$task == "Eyes closed"])` of false neighbours with the eyes closed and `r pc(fnn_floor$Floor[fnn_floor$task == "Eyes open"])` with the eyes open), as expected from a stochastic signal: the remaining false neighbours are due to noise, which further dimensions do not unfold. The plateau started at *m* = 4 in `r pc(plateau_chosen(4))` of the channels (*m* = 5 in `r pc(plateau_chosen(5))`) and in `r pc(mean(recording_plateau == 4, na.rm = TRUE))` of the recording-average curves, whatever the threshold (*m* = 4 in `r pc(plateau_chosen(4, 0.02))` of the channels with 2%, and in `r pc(plateau_chosen(4, 0.10))` with 10%), while NeuroKit2's criterion picked *m* = 4 in `r pc(elbow_chosen(4))` of the channels, and the elbow, *m* = 3, in the others. In `r chosen`-s windows, the dimension is therefore *m* = `r params$complexity$dimension`, the start of the plateau.
+
+The curves depended on the length of the windows. In longer windows, they fell more slowly (`r pc(fnn_at(min(lengths), 3))` of false neighbours at *m* = 3 in `r min(lengths)`-s windows, against `r pc(fnn_at(max(lengths), 3))` in `r max(lengths)`-s windows), reached about the same minimum, and rose more slowly after it (`r pc(fnn_at(min(lengths), 10))` and `r pc(fnn_at(max(lengths), 10))` at *m* = 10). With more points, the nearest neighbours are closer, so that test I counts finer structure, including noise, while test II flags fewer neighbours. The minimum therefore moved to higher dimensions in longer windows (`r pc(fnn_at(min(lengths), 3), 1)` of false neighbours at *m* = 3 and `r pc(fnn_at(min(lengths), 4), 1)` at *m* = 4 in `r min(lengths)`-s windows; `r pc(fnn_at(chosen, 4), 1)` at *m* = 4 and `r pc(fnn_at(chosen, 5), 1)` at *m* = 5 in `r chosen`-s windows; `r pc(fnn_at(max(lengths), 4), 1)` and `r pc(fnn_at(max(lengths), 5), 1)` in `r max(lengths)`-s windows), and so did the plateau (@fig-parameters, bottom). It started at *m* = 4 in most channels from 2 to 8 s (`r pc(plateau(2, 4))` in 2-s windows and `r pc(plateau(8, 4))` in 8-s windows), but at *m* = 3 in `r min(lengths)`-s windows (`r pc(plateau(min(lengths), 3))`), and at *m* = 5 in `r pc(plateau(12, 5))` of the channels in 12-s windows and `r pc(plateau(max(lengths), 5))` in `r max(lengths)`-s windows. NeuroKit2's criterion gave the elbow, *m* = 3, in short windows (`r pc(elbow(2, 3))` of the channels in 2-s windows) and *m* = 4 in long ones (`r pc(elbow(12, 4))` in 12-s windows). The dimension thus depended on the length of the windows at both ends, and *m* = 4 holds from 2 to 8 s.
+
+### Tolerance
+
+Approximate entropy had the same shape in all recordings, with a single maximum (@fig-parameters, top). The tolerance at the maximum decreased with the length of the windows (@fig-parameters, bottom): with *m* = `r m_chosen`, from `r f2(tol(m_chosen, min(lengths)))` SD in `r min(lengths)`-s windows to `r f2(tol(m_chosen, max(lengths)))` SD in `r max(lengths)`-s windows. It also increased with the dimension: with *m* = `r m_other` (not shown), from `r f2(tol(m_other, min(lengths)))` to `r f2(tol(m_other, max(lengths)))` SD. In longer signals, vectors have closer neighbours; with more dimensions, they are further apart. The optimal tolerance was the same in all conditions and references, and NeuroKit2's heuristic for it, derived from simulated signals, followed the same trends but was `r f2(min(tolerance$r - tolerance$heuristic))`–`r f2(max(tolerance$r - tolerance$heuristic))` SD lower. In the 8-s windows of all channels, with *m* = `r m_chosen`, it was `r f2(median(chosen_r, na.rm = TRUE))` SD (90% of the channels between `r f2(quantile(chosen_r, 0.05, na.rm = TRUE))` and `r f2(quantile(chosen_r, 0.95, na.rm = TRUE))`), and approximate entropy was within 5% of its maximum over a broad range of tolerances, so that the exact value matters little.
+
+The usual tolerance of 0.2 SD, proposed for *m* = 2, is far below these optima. There, approximate entropy was only `r pc(tol(m_chosen, min(lengths), "ratio"))` of its maximum in `r min(lengths)`-s windows and `r pc(tol(m_chosen, max(lengths), "ratio"))` in `r max(lengths)`-s windows (with *m* = `r m_chosen`), as few vectors have neighbours other than themselves within 0.2 SD in `r m_chosen` dimensions.
+
+### Width of Fuzzy Entropy
+
+```{r}
+#| label: results-fuzzy
+
+# As in analysis/1_parameters.qmd (Width of fuzzy entropy): the optimal widths of the channels (channels of
+# the 10-20 system), the widths used by fuzzy entropy by length (those of the first 10 participants), the top
+# of the curves of fuzzy approximate entropy (n = 2), and the correlations between the exponents
+width_used <- imap(params_fuzzy$widths, \(w, n) tibble(n = as.integer(n), length = as.integer(names(w)), used = unlist(w))) |>
+  list_rbind()
+fuzzy_widths <- by_length |>
+  select(task, reference, starts_with("Tolerance_MaxFuzzyApEn_")) |>
+  pivot_longer(starts_with("Tolerance_MaxFuzzyApEn_"), names_to = c("n", "length"), names_pattern = "_n(\\d+)_m\\d+_(\\d+)s", names_transform = as.integer, values_to = "w") |>
+  filter(!is.na(w))
+width_table <- fuzzy_widths |>
+  summarise(Estimated = median(w), .by = c(n, length)) |>
+  left_join(width_used, by = c("n", "length")) |>
+  mutate(Difference = round(Estimated, 2) - used)
+width_at <- \(n, L) f2(width_table$Estimated[width_table$n == n & width_table$length == L])
+width_spread <- fuzzy_widths |> # Range of the medians of the conditions and references, at each length (n = 2)
+  filter(n == 2) |>
+  summarise(w = median(w), .by = c(task, reference, length)) |>
+  summarise(spread = max(w) - min(w), .by = length)
+fuzzy_top <- by_length |> # Widths within 5% of the maximum of the curve of each recording (mean of its channels), at 8 s
+  select(participant_id, task, acquisition, reference, matches("^QC_FuzzyApEn_n2_m\\d+_8s_w")) |>
+  pivot_longer(starts_with("QC_FuzzyApEn_"), names_to = "w", names_pattern = "_w(\\d+)$", names_transform = as.integer, values_to = "y") |>
+  summarise(y = mean(y, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, w)) |>
+  summarise(low = min(w[y >= 0.95 * max(y)]) / 100, high = max(w[y >= 0.95 * max(y)]) / 100, .by = c(participant_id, task, acquisition, reference))
+fuzzy_rho <- length_columns(names(by_length), c("FuzzyEn_n1", "FuzzyEn", "FuzzyEn_n3", "SampEn"), index_dimensions[1], lengths) |>
+  (\(columns) length_values(by_length, columns))() |>
+  pivot_wider(names_from = Index, values_from = value) |>
+  summarise(
+    n12 = cor(FuzzyEn_n1, FuzzyEn, method = "spearman"),
+    n23 = cor(FuzzyEn, FuzzyEn_n3, method = "spearman"),
+    n13 = cor(FuzzyEn_n1, FuzzyEn_n3, method = "spearman"),
+    sampen = cor(FuzzyEn, SampEn, method = "spearman"),
+    .by = c(task, acquisition, reference, length)
+  )
+```
+
+Fuzzy approximate entropy had a clear maximum over the width in all channels, at smaller widths in longer windows: with *n* = 2, from `r width_at(2, min(lengths))` SD in `r min(lengths)`-s windows to `r width_at(2, chosen)` SD in `r chosen`-s windows and `r width_at(2, max(lengths))` SD in `r max(lengths)`-s windows (medians of the channels), the same in all conditions and references (within `r f2(max(width_spread$spread))` SD). Its top was flat, as that of approximate entropy (within 5% of its maximum from `r f2(median(fuzzy_top$low))` to `r f2(median(fuzzy_top$high))` SD in `r chosen`-s windows; median of the recordings). The width increased with the exponent (in `r chosen`-s windows, `r width_at(1, chosen)`, `r width_at(2, chosen)` and `r width_at(3, chosen)` SD with *n* = 1, 2 and 3). NeuroKit2's default (*n* = 1, *w* = 0.2 SD) was near the optimum of *n* = 1 in 2-s windows (`r width_at(1, 2)` SD), and above it in longer ones. These estimates were within `r f2(max(abs(width_table$Difference)))` SD of the widths of the first 10 participants, with which fuzzy entropy was computed, so that it was not computed again. Once each exponent had its width, fuzzy entropy ordered the participants in the same way whatever the exponent (ρ = `r f2_range(c(fuzzy_rho$n12, fuzzy_rho$n23, fuzzy_rho$n13))` between *n* = 1, 2 and 3, at all lengths, in all conditions, recordings and references), so the choice of the exponent does not matter. Fuzzy entropy was close to sample entropy, but not the same (ρ = `r f2_range(fuzzy_rho$sampen)`).
+
+### Window Length
+
+```{r}
+#| label: results-windows
+
+# As in 1_parameters.qmd: one value per index (e.g., Hjorth's complexity, not its mobility), and all
+# the outputs of RQA and MFDFA kept as indices (RQA_OUTPUTS, MFDFA_OUTPUTS in make_features.py)
+rqa_outputs <- c("Determinism", "L", "Divergence", "Laminarity", "TrappingTime", "VMax", "W", "WEn", "DiagRec")
+# The indices added on 2026-11-05 (complexity_added(); see 1_parameters.qmd) are left out until the paper describes them
+index_order <- c(
+  "SampEn", "ApEn", "K2En", "PermEn", "WPEn", "CPEn", "BubbEn", "IncrEn", "DispEn", "SyDyEn", "SlopEn", "SVDEn", "CoSiEn", "RangEn",
+  "KLEn", "DistrEn", "AngEn", "FI", "CD", "LLE", paste0("RQAE_", rqa_outputs),
+  "PhasEn", "GridEn", "DiffEn", "PowEn", "CREn", "FSI", "SpEn", "AttEn", "RatEn",
+  "EnofEn", "MSEn", "MSEnR", "HFD", "KFD", "PFD", "DFA",
+  paste0("MFDFA_", c("Width", "Peak", "Mean", "Asymmetry", "Fluctuation", "Increment")), "LZC", "Hjorth"
+)
+label_index <- function(x) {
+  x <- str_replace(x, "_m(\\d+)$", " (m = \\1)")
+  levels <- unique(x)
+  factor(x, levels = levels[order(match(str_remove(levels, " \\(.*"), index_order), levels)])
+}
+pivot_lengths <- function(data) {
+  data |>
+    pivot_longer(starts_with("Length_"), names_to = c("Index", "length"), names_pattern = "Length_(.*)_(\\d+)s", names_transform = list(length = as.integer)) |>
+    filter(str_remove(Index, "_m\\d+$") %in% index_order) # One value per index (e.g., not Hjorth's mobility)
+}
+
+# One value per recording, reference, index and length: mean of the channels' medians across windows
+windows <- by_length |>
+  select(participant_id, task, acquisition, reference, channel, starts_with("Length_")) |>
+  pivot_lengths() |>
+  summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Index, length))
+
+# Change of the median value from the shortest to the longest windows, and the part of it from 6 s on,
+# relative to the value in the shortest windows
+level <- windows |>
+  filter(reference == "CSD") |>
+  summarise(value = median(value, na.rm = TRUE), .by = c(Index, length)) |>
+  pivot_wider(names_from = length, values_from = value, names_prefix = "L") |>
+  mutate(
+    Change = (.data[[paste0("L", max(lengths))]] - .data[[paste0("L", min(lengths))]]) / abs(.data[[paste0("L", min(lengths))]]),
+    Late = (.data[[paste0("L", max(lengths))]] - L6) / abs(.data[[paste0("L", min(lengths))]])
+  ) |>
+  select(Index, Change, Late)
+
+convergence_reference <- windows |>
+  left_join(filter(windows, length == max(lengths)) |> select(-length, longest = value), by = c("participant_id", "task", "acquisition", "reference", "Index")) |>
+  filter(length < max(lengths)) |>
+  summarise(r = cor(value, longest, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, acquisition, reference, Index, length)) |>
+  summarise(r = mean(r, na.rm = TRUE), .by = c(reference, Index, length))
+convergence <- summarise(convergence_reference, r = mean(r), .by = c(Index, length))
+
+test_retest <- windows |>
+  pivot_wider(names_from = acquisition, values_from = value) |>
+  summarise(r = cor(pre, post, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, reference, Index, length)) |>
+  summarise(r = mean(r, na.rm = TRUE), .by = c(Index, length))
+
+# Split halves and undefined windows, from the values of each window as summarised on the HPC, where
+# they stay (summarise_windows.py: for each recording, reference and half of the recording, the median of
+# each channel's windows averaged across channels, and the numbers of windows and of undefined windows)
+windows_summary <- data.table::fread(paste0(path, "features_windows.csv.gz")) |>
+  as_tibble() |>
+  left_join( # FuzzyEn and RCMSEn: their run has the same windows (the same numbers of windows in every row)
+    data.table::fread(paste0(fuzzy_path, "features_windows.csv.gz")) |>
+      as_tibble() |>
+      select(-starts_with("Windows_")) |>
+      rename_with(fuzzy_index),
+    by = c("participant_id", "session", "task", "acquisition", "reference", "half")
+  )
+counts <-summarise(windows_summary, across(c(starts_with("Undefined_"), starts_with("Windows_")), sum))
+n_windows <- unlist(select(counts, starts_with("Windows_")))
+
+split_half <- windows_summary |>
+  select(participant_id, task, acquisition, reference, Half = half, starts_with("Length_")) |>
+  pivot_lengths() |>
+  filter(length %in% lengths) |>
+  pivot_wider(names_from = Half, values_from = value) |>
+  summarise(r = cor(first, second, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, acquisition, reference, Index, length)) |>
+  mutate(r = 2 * r / (1 + r)) |>
+  summarise(r = mean(r, na.rm = TRUE), .by = c(Index, length))
+
+undefined_windows <- counts |>
+  select(starts_with("Undefined_")) |>
+  rename_with(\(x) str_remove(x, "^Undefined_")) |>
+  pivot_lengths() |>
+  filter(length %in% lengths) |>
+  mutate(value = value / n_windows[paste0("Windows_", length, "s")])
+undefined <- function(index, L) undefined_windows$value[undefined_windows$Index == index & undefined_windows$length == L]
+entropies <- paste0(rep(c("SampEn", "ApEn", "K2En"), each = length(index_dimensions)), "_m", index_dimensions) # Those with a tolerance in SD
+undefined_optimal <- max(map_dbl(lengths, \(L) max(map_dbl(entropies, \(index) undefined(index, L)))))
+
+value_at <- function(data, index, L) data$r[data$Index == index & data$length == L]
+range_at <- function(data, indices, L) range(map_dbl(indices, \(index) value_at(data, index, L)))
+with_m <- function(index) if_else(paste0(index, "_m", m_chosen) %in% windows$Index, paste0(index, "_m", m_chosen), index) # Chosen dimension
+change <- function(index, column = "Change") level[[column]][level$Index == with_m(index)]
+pct_change <- function(index, column = "Change") sprintf("%+.0f%%", 100 * change(index, column))
+chosen_only <- \(data) filter(data, !str_detect(Index, "_m\\d$") | str_detect(Index, paste0("_m", m_chosen, "$"))) # One version of each index
+
+# The rules of the calibration (analysis/rules.md, tiers.R, as in analysis/1_parameters.qmd): the
+# convergence of all the indices of the study against the longest windows (lower bound of the bootstrap
+# interval, for the worst reference), their tiers, and the parameters of each tier
+tier_columns <- length_columns(names(by_length), c(unlist(map(params$tier_indices, "indices")), new_indices), index_dimensions[1], lengths)
+tier_values <- length_values(by_length, tier_columns)
+tier_convergence <- convergence_rule(tier_values, reference_length = max(lengths))
+tiers <- tier_rule(tier_convergence, long_length = params$tiers$long_length)
+tier_settings <- tier_parameters(by_length, sort(unique(tiers$Length)), delay = params$embedding$dimension_delay) |>
+  left_join(distinct(tiers, Tier, Length), by = "Length")
+n_from <- function(L) sum(tiers$converged == L)
+in_tier <- function(tier) sort(tiers$Index[tiers$Tier == tier])
+setting <- function(tier, column) tier_settings[[column]][tier_settings$Tier == tier]
+conv_chosen <- chosen_only(convergence)
+retest_range <- function(indices, L) f2_range(range_at(test_retest, with_m(indices), L))
+# The indices whose test–retest reliability is lower by 0.10 or more in the longest than in the shortest windows
+retest_drop <- chosen_only(test_retest) |>
+  filter(length %in% range(lengths)) |>
+  mutate(length = if_else(length == min(lengths), "shortest", "longest")) |>
+  pivot_wider(names_from = length, values_from = r) |>
+  mutate(drop = shortest - longest, Index = str_remove(Index, "_m\\d+$")) |>
+  filter(drop >= 0.10) |>
+  arrange(desc(drop))
+ci_08 <- tanh(atanh(0.8) + c(-1.96, 1.96) / sqrt(nrow(participants) - 3)) # 95% CI of a correlation of 0.8 (Fisher's z)
+
+# Fuzzy entropy and RCMSEn (not in index_order, like the other indices added later): their convergence length,
+# the lower bound of their convergence, and their undefined windows
+converged_of <- \(index) tiers$converged[tiers$Index == index]
+bound_at <- \(index, L) f2(tier_convergence$lower[tier_convergence$Index == index & tier_convergence$length == L])
+undefined_any <- \(index, L) counts[[paste0("Undefined_Length_", index, "_", L, "s")]] / n_windows[[paste0("Windows_", L, "s")]]
+```
+
+Shorter windows are more numerous, but some indices are biased or noisy when computed on few points. With the optimal tolerance, `r if (undefined_optimal == 0) "no index was undefined in any window" else paste("at most", pc(undefined_optimal, 1), "of the windows were undefined")`. Multiscale entropy, whose coarsest scale has `r 2 * params$sfreq / params$complexity$mse_scales` samples in a 2-s window, was undefined in `r pc(undefined("MSEn", min(lengths)))` of the `r min(lengths)`-s windows (when one of its scales was), `r pc(undefined("MSEn", 2))` of the 2-s windows and `r pc(undefined("MSEn", 4), 1)` of the 4-s windows, and, with the rescaled tolerance, which is smaller at the coarse scales, in `r pc(undefined("MSEnR", 2))` of the 2-s windows, `r pc(undefined("MSEnR", 4))` of the 4-s windows and `r pc(undefined("MSEnR", 6), 1)` of the 6-s windows.
+
+The length of the windows mostly shifted the values of the indices, not the order of the participants (@tbl-windows). Some indices still changed between 6 and `r max(lengths)` s (with *m* = `r m_chosen`; change from `r min(lengths)`-s to `r max(lengths)`-s windows, and the part of it from 6 s on): the largest Lyapunov exponent (`r pct_change("LLE")`, `r pct_change("LLE", "Late")`), Katz's fractal dimension (`r pct_change("KFD")`, `r pct_change("KFD", "Late")`), the increment of the singularity spectrum of multifractal DFA (`r pct_change("MFDFA_Increment")`, `r pct_change("MFDFA_Increment", "Late")`), and the longest vertical line (`r pct_change("RQAE_VMax")`, `r pct_change("RQAE_VMax", "Late")`) and the mean recurrence time of RQA (`r pct_change("RQAE_W")`, `r pct_change("RQAE_W", "Late")`), which grow with the number of points, increased, and angular entropy (`r pct_change("AngEn")`, `r pct_change("AngEn", "Late")`) and grid entropy (`r pct_change("GridEn")`, `r pct_change("GridEn", "Late")`) decreased. The other indices changed little or levelled off by 6–8 s. The change of sample, approximate and Kolmogorov entropy is not interpreted, since their tolerance is matched to the length and changes with it. Since the level depends on the length, the length must be the same for all signals, and reported.
+
+Yet the length changed the order of the participants less. By the criterion of convergence, `r n_from(1)` of the `r nrow(tiers)` indices had converged from `r min(lengths)` s on and `r n_from(2)` more from 2 s on (the short tier), `r n_from(4)` more from 4 s, `r n_from(6)` from 6 s and `r n_from(8)` from 8 s (the medium tier: `r and_list(in_tier("Medium"))`, including multiscale entropy, mostly undefined in shorter windows), and `r sum(tiers$Tier == "Long")` had not converged by 8 s (the long tier: `r and_list(in_tier("Long"))`). The indices of the long tier estimate a distribution, or the shape of one, which needs many points: of the values (entropy power) or of their local entropies (entropy of entropy), of the distances between the embedded vectors (distribution entropy), of the points of the Poincaré plot (grid entropy), of the increments and of the ordinal patterns of three samples (time irreversibility, the up–down balance and the rotational asymmetry), of the power spectrum (the Wiener entropy), and of the singularities (the fluctuation and maximum of the singularity spectrum of multifractal DFA). Other indices of a distribution needed long windows too, but converged by 8 s (the correlation dimension, differential and cumulative residual entropy, and Fisher–Shannon information). Their convergence moved with the reference length (in the first 60 participants, they converged later, or not at all, against 32-s windows), so that they may not converge within the 3 min of a recording. Fuzzy entropy, with the width of each length, converged from `r converged_of("FuzzyEn")` s, as sample entropy (lower bound of the convergence `r bound_at("FuzzyEn", 2)` at 2 s and `r bound_at("FuzzyEn", 4)` at 4 s, against `r bound_at("SampEn", 2)` and `r bound_at("SampEn", 4)`), and refined composite multiscale entropy from `r converged_of("RCMSEn")` s, earlier than multiscale entropy (`r converged_of("MSEn")` s), as fewer of its short windows were undefined (`r pc(undefined_any("RCMSEn", 1))` of the 1-s windows and `r pc(undefined_any("RCMSEn", 2), 1)` of the 2-s windows, against `r pc(undefined_any("MSEn", 1))` and `r pc(undefined_any("MSEn", 2))`).
+The reliability depended little on the length, since the total amount of data was the same (median across indices: `r f2(median(filter(chosen_only(split_half), length == min(lengths))$r))` split-half and `r f2(median(filter(chosen_only(test_retest), length == min(lengths))$r))` test–retest in `r min(lengths)`-s windows, `r f2(median(filter(chosen_only(split_half), length == max(lengths))$r))` and `r f2(median(filter(chosen_only(test_retest), length == max(lengths))$r))` in `r max(lengths)`-s windows). Some of the indices that needed long windows were also less reliable in them: the test–retest reliability of `r and_list(retest_drop$Index)` was `r f2_range(retest_drop$drop)` lower in `r max(lengths)`-s than in `r min(lengths)`-s windows (distribution entropy, from `r retest_range("DistrEn", min(lengths))` to `r retest_range("DistrEn", chosen)` in `r chosen`-s windows and `r retest_range("DistrEn", max(lengths))` in `r max(lengths)`-s windows). In short windows, these indices were thus more stable across recordings, but ranked the participants differently. Multiscale entropy, conversely, was more reliable in long windows (from `r retest_range("MSEn", min(lengths))` in `r min(lengths)`-s windows to `r retest_range("MSEn", chosen)` in `r chosen`-s windows). With `r nrow(participants)` participants, the 95% confidence interval of a correlation of 0.80 spans about `r f2(ci_08[1])` to `r f2(ci_08[2])`, so that small differences between these correlations are not meaningful.
+
+```{r}
+#| label: tbl-windows
+#| tbl-cap: "Effect of the Window Length on the Complexity Indices"
+#| apa-twocolumn: true
+#| apa-note: "The indices described first (those added later are in Table 2). Change: change of the median value from 1-s to 16-s windows (CSD), relative to the 1-s value; not given for sample, approximate and Kolmogorov entropy, whose tolerance is matched to the length. Convergence: rank correlation across participants with the values in 16-s windows (Spearman's ρ), in windows of 1 to 12 s. Reliability: split-half (Spearman–Brown corrected) and test–retest (about 2 h apart) rank correlations, in 8-s windows. Correlations are averaged across conditions, recordings and references. The indices of the embedding use the chosen dimension (m = 4); sample, approximate and Kolmogorov entropy use the optimal tolerance of each length. RQAE: recurrence quantification analysis (Euclidean distance). MFDFA: singularity spectrum of multifractal DFA. Multiscale entropy is undefined in most windows of 2 s or less, and with the rescaled tolerance (MSEnR) in most windows of 4 s or less."
+
+shown_lengths <- setdiff(lengths, max(lengths))
+table <- chosen_only(level) |> # The chosen dimension only
+  left_join(map(set_names(shown_lengths), \(L) filter(convergence, length == L) |> select(Index, r)) |> list_rbind(names_to = "L") |> pivot_wider(names_from = L, values_from = r), by = "Index") |>
+  left_join(filter(split_half, length == chosen) |> select(Index, Split = r), by = "Index") |>
+  left_join(filter(test_retest, length == chosen) |> select(Index, Retest = r), by = "Index") |>
+  select(-Late) |>
+  mutate(
+    Change = case_when(
+      str_detect(Index, "^(SampEn|ApEn|K2En)_") ~ "–", # Confounded with the tolerance, matched to the length
+      round(100 * Change) == 0 ~ "0%",
+      .default = sprintf("%+.0f%%", 100 * Change)
+    ),
+    Index = label_index(Index)
+  ) |>
+  arrange(Index) |>
+  mutate(Index = str_remove(as.character(Index), " \\(m = \\d\\)") |> str_replace("_", " ")) # One dimension: "RQAE Determinism"
+
+n_conv <- length(shown_lengths)
+tinytable::tt(table, theme = "empty") |>
+  tinytable::style_tt(fontsize = 0.75) |> # All the indices on one page: smaller text, tighter rows
+  tinytable::theme_latex(inner = "rowsep=0pt,stretch=0.75") |>
+  tinytable::group_tt(j = set_names(list(3:(2 + n_conv), (3 + n_conv):(4 + n_conv)), c("Convergence (ρ)", "Reliability (ρ)"))) |>
+  tinytable::format_tt(j = 3:(4 + n_conv), digits = 2, num_fmt = "decimal", num_zero = TRUE) |>
+  tinytable::format_tt(escape = TRUE)
+```
+
+### Tiers
+
+```{r}
+#| label: results-tiers
+
+delays <- tier_settings$Delay_median * ms
+```
+
+The short tier was computed in `r setting("Short", "Length")`-s windows and the medium tier in `r setting("Medium", "Length")`-s windows, the longest convergence lengths of their indices, and the long tier in `r setting("Long", "Length")`-s windows (@tbl-tiers). At these lengths, the median optimal delay was `r paste(unique(f0(range(delays))), collapse = "–")` ms, so the delay stayed at `r params$embedding$dimension_delay * ms` ms in all tiers. The plateau of the false-neighbour curves started at *m* = `r setting("Short", "m")` in `r pc(setting("Short", "m_share"))` of the channels in `r setting("Short", "Length")`-s windows, at *m* = `r setting("Medium", "m")` in `r pc(setting("Medium", "m_share"))` in `r setting("Medium", "Length")`-s windows, and at *m* = `r setting("Long", "m")` in `r pc(setting("Long", "m_share"))` in `r setting("Long", "Length")`-s windows (`r if (setting("Long", "m_10") != setting("Long", "m")) paste0("*m* = ", setting("Long", "m_10"), " with a threshold of 10%") else "the same with thresholds of 2% and 10%"`), and the optimal tolerance for these dimensions was `r f2(setting("Short", "Tolerance"))`, `r f2(setting("Medium", "Tolerance"))` and `r f2(setting("Long", "Tolerance"))` SD. Fuzzy entropy, in the `r tolower(as.character(tiers$Tier[tiers$Index == "FuzzyEn"]))` tier, takes the optimal width at its length (`r width_at(2, tiers$Length[tiers$Index == "FuzzyEn"])` SD with *n* = 2).
+
+```{r}
+#| label: tbl-tiers
+#| tbl-cap: "Tiers of the Complexity Indices"
+#| apa-twocolumn: true
+#| apa-note: "Converged from: the convergence lengths of the indices of the tier (the lower bound of the 95% bootstrap interval of their correlation with the values in 16-s windows above 0.90 from that length on). m: the dimension, the most frequent start of the plateau of the false-neighbour curves at the length of the tier, with the proportion of the channels where it starts there. Tolerance: the median optimal tolerance for that dimension and length, used by sample, approximate and Kolmogorov entropy; fuzzy entropy takes its own width at the length of its tier. The delay is 28 ms in all tiers. The indices are defined in the Method."
+
+tiers |>
+  arrange(Tier, Index) |>
+  summarise(
+    from = { x <- sort(unique(converged)); paste0(paste(x[is.finite(x)], collapse = ", "), if (any(!is.finite(x))) ", none" else "") },
+    N = n(),
+    Indices = paste(Index, collapse = ", "),
+    .by = Tier
+  ) |>
+  left_join(tier_settings, by = "Tier") |>
+  mutate(m = sprintf("%d (%s)", m, pc(m_share)), Tolerance = f2(Tolerance), Tier = as.character(Tier)) |>
+  select(Tier, `Converged from (s)` = from, `Window (s)` = Length, m, `Tolerance (SD)` = Tolerance, N, Indices) |>
+  tinytable::tt(theme = "empty", width = c(0.07, 0.09, 0.06, 0.08, 0.08, 0.04, 0.58)) |>
+  tinytable::style_tt(fontsize = 0.8) |>
+  tinytable::format_tt(escape = TRUE)
+```
+
+## Discussion
+
+```{r}
+#| label: discussion-study1
+
+n_tier <- function(tier) length(in_tier(tier))
+```
+
+The parameters of the time-delay embedding could be fixed for all participants, conditions and references, but not for all window lengths: the dimension and the tolerance depended on the length of the windows, and the indices needed windows of different lengths. We therefore recommend computing them in three tiers, each in windows of its own length and with the dimension and tolerance estimated at that length (@tbl-tiers): `r n_tier("Short")` indices in `r setting("Short", "Length")`-s windows (*m* = `r setting("Short", "m")`), `r n_tier("Medium")` in `r setting("Medium", "Length")`-s windows (*m* = `r setting("Medium", "m")`) and `r n_tier("Long")` in `r setting("Long", "Length")`-s windows (*m* = `r setting("Long", "m")`), all with a delay of `r params$embedding$dimension_delay * ms` ms.
+
+The delay was the most stable parameter. The first minimum of the mutual information did not depend on the length of the windows, and its differences between participants mostly followed their spectra and the condition. Optimized for each signal, the delay would carry these spectral differences into the embedding, so that the indices of two participants would differ in part because they were computed on different reconstructions of their signals. Fixed, it keeps the reconstruction the same for all signals. As it depended on the reference (it was shorter with the CSD), and may depend on the filtering and the population, it is best estimated on the data at hand, once for all signals, rather than taken from another study.
+
+The dimension depended on the criterion as much as on the data. The proportion of false nearest neighbours of the EEG fell to a floor well above 0, as expected from a stochastic signal, and rose again after it, as test II flags more neighbours in more dimensions. NeuroKit2's criterion often took the elbow of the curve, one dimension before its floor, whereas the start of the plateau gave *m* = 4 in windows of 2 to 8 s. The dimension also depended on the length: longer windows resolve finer structure, including noise, so that their curves fall more slowly and reach their floor later (*m* = 3 in `r min(lengths)`-s windows, *m* = 5 from 12 s on). It must therefore be estimated at the length of the windows, with a criterion that finds the floor of the curve rather than its elbow.
+
+The tolerance depended on both the length and the dimension: the maximum of approximate entropy fell from `r f2(tol(m_chosen, min(lengths)))` to `r f2(tol(m_chosen, max(lengths)))` SD between `r min(lengths)`-s and `r max(lengths)`-s windows with *m* = `r m_chosen`, and was higher with *m* = `r m_other`. The usual 0.2 SD, proposed for *m* = 2, is far below these optima, where few vectors have neighbours other than themselves, so that the entropies count rare matches. As the top of approximate entropy is flat, the exact value matters less than matching the tolerance to the length and the dimension. NeuroKit2's heuristic followed the right trends, but was lower for these signals. The same rule gives the width of fuzzy entropy, whose exponent then made no difference, and NeuroKit2's default width (0.2 SD with *n* = 1) only suited 2-s windows.
+
+The window length changed the values of the indices more than the order of the participants. More than half of the indices (`r n_from(1) + n_from(2)` of `r nrow(tiers)`) ordered the participants as the longest windows did from `r min(lengths)` or 2 s on, and their reliability depended little on the length, so that longer windows would only have given them fewer windows to average. The indices that estimate a distribution, or the shape of one, needed more points, as is known for the correlation dimension [@eckmann1992fundamental]. For some of them, the convergence moved with the length it was tested against, and the reliability fell in longer windows (e.g., the test–retest reliability of distribution entropy, from `r retest_range("DistrEn", min(lengths))` in `r min(lengths)`-s windows to `r retest_range("DistrEn", max(lengths))` in `r max(lengths)`-s windows), so that a longer window did not give a more precise estimate of the same quantity. Whether this reflects the bias of their estimators on few points [@theiler1986spurious; @eckmann1992fundamental], or the mixing of more states of the signal in longer windows (e.g., alpha bursts and their absence), cannot be told apart here. For these indices, the length is part of what they measure, and the `r setting("Long", "Length")` s of the long tier is a convention, which keeps about 10 windows per 3-min recording. For all indices, the length and the parameters must be the same for all signals, reported, and taken into account when comparing studies.
+
+These recommendations have limits. One embedding for all indices is a choice: the false-neighbour dimension unfolds the dynamics, whereas sample entropy is usually computed with patterns of two samples, and permutation entropy with a delay of one sample, so that, with *m* = `r m_chosen` and a delay of `r params$embedding$dimension_delay * ms` ms, these indices measure something different from their usual versions. Sample entropy has no maximum over the tolerance, which it borrows from approximate entropy. The symbolization of the symbolic indices, the Theiler window, and the ranges of the indices that vary a parameter by design (the scales of multiscale entropy and DFA, Higuchi's *k*, the radii of the correlation dimension) were not set here. We did not test directly whether parameters optimized for each participant would order the participants differently. Finally, the tiers come from one dataset of 3-min recordings and from `r nrow(participants)` participants, with whom the 95% confidence interval of a correlation of 0.80 spans `r f2(ci_08[1])` to `r f2(ci_08[2])`, and remain to be checked in other datasets.
+
+<!--
+Left out of the Discussion above (notes, 2026-11-25):
+- Interpretation: in 2-s windows, the correlation dimension tracked the aperiodic exponent
+  (mean |rho| = 0.90, against 0.43 in 10-s windows, with 10 participants; 0.90 and 0.66
+  with 40), which could illustrate the estimator vs. dynamics question (not in the Results).
+- Possible addition: the direct test that fixing the parameters makes no difference to the
+  indices (8-s windows with a delay of 5, 7 and 9 samples, and with each channel's own
+  optimum: same ranking of participants?). The delay follows the aperiodic exponent, which
+  changes with age (the full sample spans 20-70 years), and is 20 ms with the CSD and the
+  eyes open.
+- Permutation entropy with m = 4 and tau = 7: 20 vectors per pattern in 2-s windows and 82
+  in 8-s ones (N >> m! is needed).
+- The reference (CSD or linked mastoids) belongs to Study 2 and the General Discussion.
+-->
+
+# Study 2: Scalp Locations
+
+Study 1 averaged each index across channels. This assumes that a participant with a high value at one channel has a high value at the others, i.e., that the differences between participants are the same at all scalp locations. If they are, the whole-scalp average summarizes the index well. If they differ between regions (e.g., frontal and posterior channels), the index measures different things at different locations, and regional values would be needed. Study 2 examines this for each index, with each reference. It also asks whether the linked mastoids, the reference that low-density montages are left with, are good enough: whether they order the participants as the CSD does, as reliably, and without following the signal quality more.
+
+## Method
+
+```{r}
+#| label: method-location
+
+# Each index at the length and dimension of its tier (Study 1), in the channels of the 10-20 system (from
+# front to back), in the recordings before the battery; three spectral features for comparison
+location_channels <- unlist(params$by_length$channels)
+regions <- set_names(c(rep("Frontal", 7), rep("Central", 5), rep("Posterior", 7)), location_channels)
+spectral <- c(Freqband_RelPower_Alpha = "Alpha (relative)", Freqband_Power_Alpha = "Alpha (power)", Freqspec_Aperiodic_Exponent = "Aperiodic exponent")
+embedded <- unique(tier_columns$Index[tier_columns$embedded])
+selected <- tier_columns_at(tiers, tier_settings, embedded, names(df), index_dimensions[1])
+location <- by_length |>
+  filter(acquisition == "pre") |>
+  select(participant_id, task, reference, channel, all_of(c(selected$column, names(spectral)))) |>
+  rename_with(\(x) selected$Index[match(x, selected$column)], all_of(selected$column)) |>
+  rename_with(\(x) unname(spectral[x]), all_of(names(spectral))) |>
+  pivot_longer(-c(participant_id, task, reference, channel), names_to = "Index")
+
+# The correlations between channels across participants, their pairs by region, and the medians of each
+# index within and between regions (analysis/figures.R, as in analysis/2_location.qmd)
+pairs <- channel_correlations(location, location_channels) |>
+  channel_pairs(location_channels, regions)
+regional <- regional_medians(pairs)
+groups <- c(set_names(rep("Spectral", length(spectral)), spectral), set_names(as.character(selected$Tier), selected$Index))
+group_levels <- c("Spectral", "Short", "Medium", "Long")
+location_order <- pattern_order(pairs, groups, group_levels)
+```
+
+The indices were those of Study 1, each computed at the length of its tier and with its parameters, in the `r length(location_channels)` channels of the 10–20 system (the value of a channel is the median across its windows), in the recordings before the cognitive battery, so that each participant appears once per condition. Three spectral features were added for comparison: relative and absolute alpha power, whose topography is well known, and the aperiodic exponent. For each index, condition and reference, we computed the rank correlations (Spearman's ρ) across participants between all pairs of channels, and their median within the frontal channels (`r and_list(location_channels[regions == "Frontal"])`), within the posterior channels (`r and_list(location_channels[regions == "Posterior"])`), and between a frontal and a posterior channel. When the correlations between the regions are as high as those within them, the whole-scalp average loses little; when they are lower, the regions differ; when they are negative, the average cancels them out. The correlations between channels are partly shared by construction: all channels share the reference with the linked mastoids, and volume conduction spreads activity across neighbouring channels with the first two references, which the CSD attenuates. The CSD is therefore the strictest test of whether the channels agree.
+
+```{r}
+#| label: method-rules
+
+# Rules 6 and 7 (analysis/rules.md), as in analysis/2_location.qmd: the tier features (each index at the length,
+# delay, dimension and tolerance of its tier, in all channels; computed in a run of their own with the tiers of
+# Study 1, so that FuzzyEn and RCMSEn are in them) and the signal-quality features, averaged across the channels
+# present for all references, and across those of each region
+tier_long <- read.csv("../data/features/ds005385_tiers/features.csv") |>
+  select(participant_id, task, acquisition, reference, channel, matches("^(Entropy|Information|Fractal|Complexity)_")) |>
+  filter(channel %in% channels) |>
+  pivot_longer(-c(participant_id, task, acquisition, reference, channel), names_to = "Index") |>
+  mutate(
+    Index = sub("^[A-Za-z]+_", "", Index), # Entropy_SampEn -> SampEn
+    Region = channel_region(channel), # analysis/tiers.R
+    task = if_else(task == "EyesClosed", "Eyes closed", "Eyes open")
+  )
+region_n <- count(distinct(tier_long, channel, Region), Region) |> with(set_names(n, Region))
+whole <- summarise(tier_long, value = mean(value), .by = c(participant_id, task, acquisition, reference, Index))
+by_region <- tier_long |>
+  summarise(value = mean(value), .by = c(participant_id, task, acquisition, reference, Index, Region)) |>
+  bind_rows(mutate(whole, Region = "Whole scalp"))
+quality <- df |>
+  select(participant_id, task, acquisition, reference, starts_with("Quality_")) |>
+  mutate(reference = names(references)[match(as.character(reference), references)]) |>
+  pivot_longer(starts_with("Quality_"), names_to = "Feature") |>
+  summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Feature))
+```
+
+Whether a whole-scalp value suffices was then decided by a rule written before these analyses were run (the code repository has the rules of Studies 1 and 2, with their dates), on regional means of all the `r length(channels)` channels present for all references. For this, the indices of Study 1 were computed once more, at the length, delay, dimension and tolerance of their tier (@tbl-tiers), in all channels. With the CSD, for each index and condition, we computed the rank correlation across participants between its mean across the `r region_n[["Frontal"]]` frontal channels (Fp, AF, F1–F8 and Fz) and its mean across the `r region_n[["Posterior"]]` posterior channels (P, PO and O), in the recordings before the battery, and divided it by the square root of the product of their test–retest reliabilities (the rank correlations between the recordings before and after the battery). This disattenuated correlation estimates how well the two regions would agree without their measurement error. An index was considered regional, and its frontal and posterior values kept for Study 3, when this correlation was below 0.50 in both conditions; the others keep the mean of all channels (the mean of the `r region_n[["Central"]]` central channels is reported for comparison). The threshold was 0.80 when the rule was written. We lowered it after the rule was applied, since 0.80 made almost all indices regional, including those whose channels all correlated positively, while the aim was to keep regional values for the indices whose regions follow a different pattern; the result of both thresholds is reported.
+
+Whether the linked mastoids are good enough was assessed by another rule written beforehand (rule 6), on the whole-scalp values. In each condition, the mastoid values should (a) order the participants as the CSD values do, with the lower bound of the 95% bootstrap interval of their rank correlation across participants (2,000 samples of participants) above 0.80; (b) be as reliable, with a test–retest reliability at most 0.05 below that of the CSD values; and (c) not follow the signal quality more, since TP9 and TP10 lie near the neck muscles: their largest absolute rank correlation across participants with four signal-quality features (the proportion of epochs in which a channel was interpolated, the kurtosis of the signal, the variability of its amplitude across epochs, averaged across the same channels, and the proportion of rejected epochs) should be at most 0.10 above that of the CSD values. The worse condition counted. The rule was written with the consequence that an index failing any criterion would be recommended with the CSD only. After it was applied, we read a failure of the agreement alone as the two references not being interchangeable, and only a failure of the reliability or of the signal quality as the mastoids measuring the index less well (see Results). The average reference was assessed by the same criteria, for comparison.
+
+## Results
+
+```{r}
+#| label: results-location
+
+complexity <- filter(pairs, !Index %in% spectral)
+by_reference <- complexity |> # Median of the pairs of each index, then across indices
+  summarise(rho = median(rho, na.rm = TRUE), .by = c(task, reference, Index)) |>
+  summarise(rho = median(rho), .by = c(task, reference))
+overall <- \(condition, ref) f2(by_reference$rho[by_reference$task == condition & by_reference$reference == ref])
+gap <- regional |>
+  filter(!Index %in% spectral) |>
+  summarise(rho = median(rho), .by = c(task, reference, Comparison))
+gap_of <- \(condition, ref, comparison) f2(gap$rho[gap$task == condition & gap$reference == ref & gap$Comparison == comparison])
+between <- regional |>
+  filter(!Index %in% spectral, Comparison == "Frontal vs. posterior")
+reversed <- filter(between, task == "Eyes closed", reference == "Average", rho < 0) |> arrange(rho)
+split_csd <- filter(between, task == "Eyes closed", reference == "CSD", rho < 0.3) |> arrange(rho)
+```
+
+With the eyes closed, the median correlation between channels (across indices) was `r overall("Eyes closed", "Linked mastoids")` with the linked mastoids, `r overall("Eyes closed", "Average")` with the average reference and `r overall("Eyes closed", "CSD")` with the CSD (with the eyes open, `r overall("Eyes open", "Linked mastoids")`, `r overall("Eyes open", "Average")` and `r overall("Eyes open", "CSD")`). With the CSD, the channels agreed more within a region (median `r gap_of("Eyes closed", "CSD", "Within frontal")` within the frontal and `r gap_of("Eyes closed", "CSD", "Within posterior")` within the posterior channels, with the eyes closed) than between the frontal and posterior channels (`r gap_of("Eyes closed", "CSD", "Frontal vs. posterior")`; @fig-regions). The frontal and posterior values of `r nrow(split_csd)` of the `r n_distinct(between$Index)` indices agreed little (median ρ < 0.30), least for `r and_list(paste0(head(split_csd$Index, 8), " (", f2(head(split_csd$rho, 8)), ")"))`. With the average reference, `r nrow(reversed)` indices correlated negatively between frontal and posterior channels (`r and_list(paste0(reversed$Index, " (", f2(reversed$rho), ")"))`), so that their whole-scalp average cancels their differences between participants: the average reference subtracts the mean of all channels from each, which can reverse the sign of an index across the scalp.
+
+```{r}
+#| label: fig-regions
+#| fig-cap: "Agreement of the Complexity Indices Between Scalp Regions"
+#| apa-twocolumn: true
+#| apa-note: "For each index (at the length of its tier, eyes closed, before the battery), the median of the rank correlations across participants between the channels within the frontal and within the posterior channels, and between a frontal and a posterior channel, by reference. The indices are grouped by tier, after three spectral features for comparison, and ordered within each group by the similarity of their correlations between channels."
+#| fig-width: 7
+#| fig-height: 9
+
+plot_regions(regional, "Eyes closed", location_order, groups, group_levels, text_size = 5) # analysis/figures.R, also in analysis/2_location.qmd
+```
+
+```{r}
+#| label: results-rules
+
+# Rule 7 (analysis/tiers.R): the disattenuated correlation between the frontal and posterior values, and the
+# regional indices with the CSD (threshold 0.50; 0.80 when the rule was written)
+rule7 <- region_rule(by_region)
+pattern <- with(region_criteria(rule7, threshold = 0.50), set_names(Pattern, Index))
+pattern_original <- with(region_criteria(rule7, threshold = 0.80), set_names(Pattern, Index))
+dis <- \(ref, condition) f2(median(rule7$disattenuated[rule7$reference == ref & rule7$task == condition], na.rm = TRUE))
+csd7 <- rule7 |>
+  filter(reference == "csd") |>
+  mutate(task = if_else(task == "Eyes closed", "closed", "open")) |>
+  select(Index, task, r, disattenuated) |>
+  pivot_wider(names_from = task, values_from = c(r, disattenuated))
+regional_indices <- csd7 |>
+  filter(pattern[Index] == "Regional") |>
+  arrange(pmax(disattenuated_closed, disattenuated_open))
+negative <- filter(csd7, r_closed < 0 | r_open < 0)
+closed_only <- csd7 |>
+  filter(pattern[Index] != "Regional", disattenuated_closed < 0.50) |>
+  arrange(disattenuated_closed)
+region_reliability <- by_region |>
+  filter(reference == "csd") |>
+  pivot_wider(names_from = acquisition, values_from = value) |>
+  summarise(r = cor(pre, post, method = "spearman"), .by = c(task, Index, Region)) |>
+  summarise(r = median(r), .by = c(task, Region))
+rel_of <- \(region) f2_range(region_reliability$r[region_reliability$Region == region])
+
+# Rule 6: the criteria for the mastoids and the average reference, against the CSD (2,000 bootstrap samples)
+rule6 <- reference_rule(whole, quality)
+criteria6 <- reference_criteria(rule6)
+med6 <- \(ref, condition, column) f2(median(rule6[[column]][rule6$reference == ref & rule6$task == condition], na.rm = TRUE))
+interchangeable <- criteria6 |>
+  filter(reference == "mastoids", !flagged) |>
+  arrange(desc(lower))
+less_reliable <- filter(criteria6, reference == "mastoids", fails_reliability)
+noisier <- filter(criteria6, reference == "mastoids", fails_noise)
+agreement_region <- by_region |>
+  filter(acquisition == "pre", task == "Eyes closed") |>
+  pivot_wider(names_from = reference, values_from = value) |>
+  summarise(r = cor(mastoids, csd, method = "spearman"), .by = c(Index, Region)) |>
+  summarise(r = median(r), .by = Region)
+agree_of <- \(region) f2(agreement_region$r[agreement_region$Region == region])
+tier_order <- location_order[location_order %in% names(pattern)]
+tier_levels <- setdiff(group_levels, "Spectral")
+reference_levels <- c("CSD", "Average", "Linked mastoids")
+```
+
+With the CSD, the median disattenuated correlation between the frontal and posterior values of the indices was `r dis("csd", "Eyes closed")` with the eyes closed and `r dis("csd", "Eyes open")` with the eyes open, against `r dis("average", "Eyes closed")` and `r dis("average", "Eyes open")` with the average reference and `r dis("mastoids", "Eyes closed")` and `r dis("mastoids", "Eyes open")` with the linked mastoids (@fig-disattenuated): with a shared reference, the regions ordered the participants the same way up to their measurement error. With the CSD, the frontal and posterior values of most indices still correlated positively, but `r nrow(regional_indices)` of the `r length(pattern)` indices were below 0.50 in both conditions, and were therefore regional: `r and_list(regional_indices$Index)`. The frontal and posterior values of `r and_list(negative$Index)` correlated negatively in at least one condition, so that their whole-scalp mean cancels out. A further `r nrow(closed_only)` indices were below 0.50 with the eyes closed only, the ordinal and symbolic entropies agreeing least (e.g., `r and_list(paste0(head(closed_only$Index, 5), " ", f2(head(closed_only$disattenuated_closed, 5))))`, against `r f2_range(head(closed_only$disattenuated_open, 5))` with the eyes open, when alpha no longer dominates the posterior channels). With the threshold written beforehand (0.80), `r sum(pattern_original == "Regional")` indices would have been regional. With the CSD, the median test–retest reliability of the indices was `r rel_of("Whole scalp")` for the whole-scalp values, `r rel_of("Frontal")` for the frontal, `r rel_of("Central")` for the central and `r rel_of("Posterior")` for the posterior values (ranges across conditions).
+
+```{r}
+#| label: fig-disattenuated
+#| fig-cap: "Agreement of the Frontal and Posterior Values of the Complexity Indices"
+#| apa-twocolumn: true
+#| apa-note: "For each index (at the length of its tier, recordings before the battery), the rank correlation across participants between its mean across the frontal and across the posterior channels, divided by the square root of the product of their test–retest reliabilities, by condition and reference. Dashed: the threshold below which an index is regional, which applies to the CSD (0.50); dotted: the threshold written beforehand (0.80). Crosses: values beyond the axis (from low reliabilities), drawn at its limit."
+#| fig-width: 7
+#| fig-height: 9
+
+rule7 |>
+  mutate(reference = factor(references[reference], levels = reference_levels)) |>
+  plot_disattenuated(tier_order, groups, tier_levels, text_size = 5) # analysis/figures.R, also in analysis/2_location.qmd
+```
+
+By rule 6, the mastoid values were interchangeable with the CSD values for `r nrow(interchangeable)` of the `r n_distinct(criteria6$Index)` indices (`r and_list(paste0(interchangeable$Index, " ", f2(interchangeable$lower)))`, lower bounds of the agreement; @fig-references). For the others, the mastoid values ordered the participants differently: their median correlation with the CSD values was `r med6("mastoids", "Eyes closed", "agreement")` with the eyes closed and `r med6("mastoids", "Eyes open", "agreement")` with the eyes open (lower bounds `r med6("mastoids", "Eyes closed", "lower")` and `r med6("mastoids", "Eyes open", "lower")`). This is about as high as the test–retest reliability of the CSD values across the battery (`r med6("csd", "Eyes closed", "reliability")` and `r med6("csd", "Eyes open", "reliability")`), although both references were computed from the same epochs. Yet the mastoid values were as reliable (`r med6("mastoids", "Eyes closed", "reliability")` and `r med6("mastoids", "Eyes open", "reliability")`) and did not follow the signal quality more (median largest |ρ| `r med6("mastoids", "Eyes closed", "noise")` and `r med6("mastoids", "Eyes open", "noise")`, against `r med6("csd", "Eyes closed", "noise")` and `r med6("csd", "Eyes open", "noise")` with the CSD). The disagreement was largest for the frontal values (median correlation between the mastoid and CSD values `r agree_of("Frontal")`, against `r agree_of("Central")` for the central and `r agree_of("Posterior")` for the posterior values, with the eyes closed), where the CSD values were also the least reliable (above). The two references therefore measured different things, rather than one measuring the indices better. The mastoids measured `r nrow(less_reliable) + nrow(noisier) - nrow(filter(criteria6, reference == "mastoids", fails_reliability, fails_noise))` indices less well: `r nrow(less_reliable)` were less reliable with them (`r and_list(less_reliable$Index)`) and `r nrow(noisier)` followed the signal quality more (`r and_list(noisier$Index)`). The average reference agreed more with the CSD (median correlation `r med6("average", "Eyes closed", "agreement")` and `r med6("average", "Eyes open", "agreement")`), and passed all three criteria for `r sum(!criteria6$flagged[criteria6$reference == "average"])` indices.
+
+```{r}
+#| label: fig-references
+#| fig-cap: "The Linked Mastoids and the Average Reference Against the CSD"
+#| apa-twocolumn: true
+#| apa-note: "For each index (whole-scalp values, at the length of its tier), in the worse condition: the lower bound of the 95% bootstrap interval of the rank correlation across participants with the CSD values (recordings before the battery), the test–retest reliability minus that of the CSD values, and the largest absolute rank correlation with the signal-quality features minus that of the CSD values. Dashed: the thresholds of the criteria; hollow points fail them."
+#| fig-width: 7
+#| fig-height: 9
+
+criteria6 |>
+  mutate(reference = factor(references[reference], levels = reference_levels)) |>
+  plot_references(tier_order, groups, tier_levels, text_size = 5) # analysis/figures.R, also in analysis/2_location.qmd
+```
+
+## Discussion
+
+TODO.
+
+<!--
+- Whether the whole-scalp average makes sense depends on the reference: with the linked
+  mastoids and the average reference, the channels agree (but partly by construction), and
+  with the CSD, the frontal and posterior channels differ, most for the ordinal and
+  symbolic entropies (to check against the results above).
+- With the average reference, some indices reverse their sign across the scalp (e.g., time
+  irreversibility, the up-down balance, cumulative residual entropy), so that their
+  whole-scalp average cancels out: an argument for the CSD or the mastoids.
+- Rules 6 and 7 (analysis/2_location.qmd, 2026-11-26; their Method and Results are still to
+  add here, with plot_disattenuated() and plot_references() of figures.R): rule 7, regional
+  values for 13 indices (disattenuated frontal-posterior correlation below 0.50 in both
+  conditions with the CSD; changed from 0.80 after it was applied, 70 then, to report);
+  rule 6, the mastoid values interchangeable with the CSD values for 4 indices, worse
+  (reliability or signal quality) for 21. Possibly an EGA with the channels as items.
+- The message about the reference (the user's, 2026-11-26), to check against the final
+  numbers:
+  1. The reference changes what an index measures, not how well: the three references are
+     about equally reliable (test-retest) and equally sensitive to the signal-quality
+     features, but the mastoid and CSD values of the same recordings correlate only about
+     0.8, about as much as the CSD values with themselves after the 2-h battery, so the
+     difference is of construct, not of noise.
+  2. The reference decides whether the scalp looks uniform: with a shared reference
+     (mastoids, average), frontal and posterior values agree up to their noise (activity
+     common to the scalp), so a whole-scalp value is one global signal; with the CSD (local
+     activity), they differ, and 13 indices need regional values. The disagreement of the
+     mastoids with the CSD is mostly frontal, where the CSD values are also the least
+     reliable, so the CSD is not a ground truth there either.
+  3. The structure between indices may be reference-invariant (on the 108: correlation
+     matrices 0.98 alike with the CSD and the mastoids, mastoid loadings close to the CSD's),
+     so the map of indices and the recommended ones would transfer across montages even
+     though the values do not (to confirm in Study 3).
+  4. Practice: report the reference; do not compare or pool values across references; the
+     CSD with high-density montages when where matters; the mastoids with low-density ones,
+     as a global measure, but not for the 21 indices they measure less well; no whole-scalp
+     average of the indices whose sign flips across the scalp (Trev, UDB, CREn, IncrEn,
+     RotAsym), which need regional values (with the average reference, their whole-scalp
+     average cancels out).
+-->
+
+# Study 3: Structure of the Complexity Indices
+
+TODO. Exploratory Graph Analysis [@golino2017exploratory] of the complexity indices, computed with the parameters of Study 1, following @makowski2022structure, in the participants not used in Studies 1 and 2.
+
+<!--
+Fixed beforehand (analysis/rules.md): the main condition and reference (eyes closed, CSD),
+whose invariance is tested with the eyes open and the linked mastoids; the recordings before
+the battery (those after it give the test-retest reliability); each index at the length,
+delay, dimension and tolerance of its tier, in all channels, averaged across the channels
+present for all references (or regional values, depending on Study 2); GLASSO (EBIC) on
+Pearson correlations, Louvain with consensus clustering at both levels of a hierarchical
+EGA, revised network loadings, 500 parametric bootstrap samples; redundant indices (UVA)
+reduced to one per set (rules of analysis/3_structure.qmd, provisional until the full
+sample).
+- Signal-quality features (Quality_: proportion of epochs in which the channel was
+  interpolated, kurtosis, amplitude variability, rejected epochs) as external markers of
+  noise: an index or a cluster that correlates with them captures, or is sensitive to,
+  noise rather than brain activity.
+-->
+
+# General Discussion
+
+TODO.
+
+<!--
+Outline: the recommendations, from the three studies, end in one table (Table N):
+- Parameters (Study 1): three tiers, each with its window length and the parameters
+  estimated there (Table tiers): short (2 s, m = 4), medium (8 s, m = 4; 0.51 SD for
+  sample, approximate and Kolmogorov entropy, a width of 0.26 SD for fuzzy entropy with
+  n = 2) and long (16 s, m = 5; a convention for the indices of a distribution, e.g.,
+  distribution, grid or entropy of entropy, which may not converge at any length; the
+  correlation dimension and differential entropy converge by 8 s); the delay is 28 ms in
+  all (first minimum of the mutual information). The dimension is the start of the plateau
+  of the false-neighbour curves (not NeuroKit2's elbow), and the tolerance the maximum of
+  approximate entropy (not 0.2 SD), both at the length of the tier. Fixed for the
+  population, for the indices that take the embedding as given (multiscale and other
+  scale-varying indices keep their own ranges); report them all, and the window length
+  above all. (The values in the table should come from the data, as in Table tiers.)
+- Scalp locations (Study 2): the mean of all channels for most indices, frontal and
+  posterior values for the 13 regional ones (rule 7).
+- Indices (Study 3): how many dimensions underlie the indices, and one or a few indices per
+  cluster to map each of them (e.g., the most central, reliable and cheap), so that a study
+  can cover EEG complexity with a handful of indices rather than one or all.
+- Reference (Studies 2 and 3): the reference changes what an index measures, not how well
+  (the message in the comment of the Study 2 Discussion). The CSD if the montage allows it
+  (high density), otherwise the linked mastoids, read as a measure of the activity common
+  to the scalp, not interchangeable with CSD values, and not for the indices they measure
+  less well (21 of 78: less reliable or following the signal quality more); report the
+  reference, and do not pool values across references.
+- Robustness: across conditions, the two references and datasets (and short vs. long
+  windows, if added).
+-->
+
+
+# References
+
+::: {#refs}
+:::
+

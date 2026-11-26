@@ -22,7 +22,7 @@ The features are computed by [`make_features.py`](make_features.py) and analysed
 //| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Dashed boxes are planned steps. Hover over a step for details, and click an analysis step to go to its section."
 ```
 
-This report asks whether the differences between participants in each complexity index are the same at all scalp locations. The [structure of the indices](3_structure.html) averages each index across channels, which assumes that a participant with a high value at one channel has a high value at the others. If the correlations between channels are uniform, the whole-scalp average summarizes the index well. If they form blocks (e.g., frontal vs. posterior channels), the index measures different things at different locations, and regional indices would be needed.
+This report asks whether the differences between participants in each complexity index are the same at all scalp locations. The [structure of the indices](3_structure.html) averages each index across channels, which assumes that a participant with a high value at one channel has a high value at the others. If the correlations between channels are uniform, the whole-scalp average summarizes the index well. If they form blocks (e.g., frontal vs. posterior channels), the index measures different things at different locations, and regional indices would be needed. It also asks whether the linked mastoids, the reference that low-density montages are left with, are good enough: whether they order the participants as the CSD does, as reliably, and without following the signal quality more. Both questions are decided by rules written before these analyses were run ([`rules.md`](rules.md), rules 6 and 7; the threshold of rule 7 was changed after it was applied, as reported there): [whole-scalp or regional values](#regions), then [the references](#references). This is Study 2 of the paper, on the calibration sample (the participants the [parameters](1_parameters.html) are chosen on).
 
 ## Setup
 
@@ -33,11 +33,13 @@ library(easystats)
 
 ## Data
 
-The complexity indices are those of the [analysis of the window length](1_parameters.html#length-indices), each at the length of its tier. They are computed in the 19 channels of the 10–20 system only, which the matrices order from front to back (frontal, central and temporal, then parietal and occipital channels, from left to right in each row). The median of the windows of each channel is used. Three spectral features are shown for comparison: relative and absolute alpha power, whose topography is well known, and the aperiodic exponent. Only the recordings made before the cognitive battery (`pre`) are used, so that each participant appears once per condition.
+For the correlations between channels, the complexity indices are those of the [analysis of the window length](1_parameters.html#length-indices), each at the length of its tier, with fuzzy entropy (*n* = 2) and refined composite multiscale entropy, added on 2026-11-25 (computed in a run of their own). They are computed in the 19 channels of the 10–20 system only, which the matrices order from front to back (frontal, central and temporal, then parietal and occipital channels, from left to right in each row). The median of the windows of each channel is used. Three spectral features are shown for comparison: relative and absolute alpha power, whose topography is well known, and the aperiodic exponent. Only the recordings made before the cognitive battery (`pre`) are used, so that each participant appears once per condition. The rules of Study 2 use the [tier features](#tier-features) instead, in all channels.
 
 ```{r}
 features_csv <- "../data/features/ds005385/features.csv"
-params <- jsonlite::read_json("../data/features/ds005385/params.json")
+# The parameters of the tier features (2026-11-25), which are those of the main run but for the tiers (the
+# tiers of the rules, with fuzzy entropy's width at the medium tier)
+params <- jsonlite::read_json("../data/features/ds005385_tiers/params.json")
 channels <- unlist(params$by_length$channels) # The 10-20 system, from front to back
 regions <- c(rep("Frontal", 7), rep("Central", 5), rep("Posterior", 7)) |> set_names(channels)
 references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
@@ -45,71 +47,104 @@ conditions <- c(EyesClosed = "Eyes closed", EyesOpen = "Eyes open")
 spectral <- c(Freqband_RelPower_Alpha = "Alpha (relative)", Freqband_Power_Alpha = "Alpha (power)", Freqspec_Aperiodic_Exponent = "Aperiodic exponent")
 identifiers <- c("participant_id", "task", "acquisition", "reference", "channel")
 columns <- names(data.table::fread(features_csv, nrows = 0))
+
+# Fuzzy entropy and refined composite multiscale entropy (added on 2026-11-25), computed in a run of their own on
+# the same recordings and windows, in the channels of the 10-20 system, as in 1_parameters.qmd: FuzzyEn with n = 2
+# is the index (Length_FuzzyEn_m4_<L>s)
+fuzzy_csv <- "../data/features/ds005385_fuzzy/features.csv"
+fuzzy_header <- names(data.table::fread(fuzzy_csv, nrows = 0))
+fuzzy <- data.table::fread(fuzzy_csv, select = c(identifiers, grep("^Length_(FuzzyEn_n2|RCMSEn)_", fuzzy_header, value = TRUE))) |>
+  as_tibble() |>
+  rename_with(\(x) str_replace(x, "Length_FuzzyEn_n2_", "Length_FuzzyEn_"))
+all_columns <- c(columns, setdiff(names(fuzzy), identifiers))
 ```
 
 ### Tiers
 
-The indices fall in three tiers by the length of the windows from which they order the participants as the longest windows (`r max(unlist(params$by_length$lengths))` s) do: Spearman's ρ ≥ 0.95 at that length and all longer ones, with all references (averaged across conditions and recordings, the values averaged across channels). Each tier is computed at the length where all its indices converge, with the dimension of the plateau of the false-neighbour curves there: short (converged from 1 or 2 s; computed in 2-s windows, *m* = 4), medium (4–8 s; 8-s windows, *m* = 4) and long (later, or never; 16-s windows, *m* = 5). The long tier has no convergence length, since its convergence moves with the reference length (up to 32 s), so 16 s is a convention that keeps its reliability (see `AGENTS.md`, 2026-11-05). The tiers are found with *m* = 4 at all lengths (`complexity_by_length()`).
+The indices fall in three tiers by the length of the windows from which they order the participants as the longest windows (`r max(unlist(params$by_length$lengths))` s) do, by the rules of the calibration ([`rules.md`](rules.md), applied by [`tiers.R`](tiers.R) as in the [first report](1_parameters.html#tiers)): an index has converged at a length when the lower bound of the 95% bootstrap interval of its Spearman correlation with the longest windows (the worst reference, averaged across conditions and recordings, the values averaged across channels, *m* = 4) is above 0.90, at that length and all longer ones. The short (convergence from 1 or 2 s) and medium (4–8 s) tiers are computed at the longest convergence length of their indices, and the long tier (later, or never) in 16-s windows, a convention, since its convergence moves with the reference length (up to 32 s). Each tier takes the dimension of the plateau of the false-neighbour curves at its length.
 
 ```{r}
-m <- params$complexity$dimension # 4, the dimension of the analysis by length
+source("tiers.R") # The rules of the calibration (rules.md), shared with 1_parameters.qmd and the paper
+source("figures.R") # The figure of the paper (Study 2) and its data
+m <- params$by_length$index_dimensions[[1]] # 4, the dimension of the analysis by length
 lengths <- unlist(params$by_length$lengths)
 longest <- max(lengths)
-tier_lengths <- c(Short = 2, Medium = 8, Long = params$tiers$long_length)
-tier_dimensions <- c(Short = m, Medium = m, Long = params$tiers$long_dimension)
 
-# The indices by length with m = 4 (Length_<index>[_m4]_<length>s), at the lengths of the analysis by
-# length (not 24 and 32 s, which only the indices without a dimension have)
-by_length <- columns[str_detect(columns, "^Length_") & !str_detect(columns, paste0("_m(?!", m, "_)\\d+_"))]
-by_length <- by_length[!str_detect(by_length, "^Length_RQAC_")] # RQA with the Chebyshev distance, dropped on 2026-11-06 (indices.md)
-info <- str_match(by_length, paste0("^Length_(.+?)(_m", m, ")?_(\\d+)s$"))
-by_length <- by_length[as.integer(info[, 4]) %in% lengths]
-info <- info[as.integer(info[, 4]) %in% lengths, ]
-embedded <- unique(info[!is.na(info[, 3]), 2]) # The indices that take a dimension
-
-windows <- data.table::fread(features_csv, select = c(identifiers, by_length)) |>
+# The indices of the study (those of the tiers of the features) by length, with m = 4, and the
+# estimates of the parameters by length (rules 1-3), in the channels of the 10-20 system
+tier_columns <- length_columns(all_columns, unlist(map(params$tier_indices, "indices")), m, lengths)
+estimates <- grep("^(Delay_Fraser1986_|QC_FNN_\\d+s_m|Tolerance_MaxApEn_m)", columns, value = TRUE)
+by_length <- data.table::fread(features_csv, select = c(identifiers, intersect(tier_columns$column, columns), estimates)) |>
   as_tibble() |>
   filter(channel %in% channels) |>
-  summarise(across(all_of(by_length), \(x) mean(x, na.rm = TRUE)), .by = c(participant_id, task, acquisition, reference)) |>
-  pivot_longer(all_of(by_length), names_to = "column") |>
-  mutate(Index = info[match(column, by_length), 2], length = as.integer(info[match(column, by_length), 4]))
+  left_join(fuzzy, by = identifiers)
+tiers <- length_values(by_length, tier_columns) |>
+  convergence_rule(reference_length = longest) |>
+  tier_rule(long_length = params$tiers$long_length)
+tier_settings <- tier_parameters(by_length, sort(unique(tiers$Length)), delay = params$embedding$dimension_delay) |>
+  left_join(distinct(tiers, Tier, Length), by = "Length") |>
+  mutate(Tier = as.character(Tier))
+tier_lengths <- with(tier_settings, set_names(Length, Tier))
+tier_dimensions <- with(tier_settings, set_names(m, Tier))
+embedded <- unique(tier_columns$Index[tier_columns$embedded]) # The indices that take a dimension
 
-convergence <- windows |>
-  left_join(
-    windows |> filter(length == longest) |> select(participant_id, task, acquisition, reference, Index, value_longest = value),
-    by = c("participant_id", "task", "acquisition", "reference", "Index")
-  ) |>
-  filter(length < longest) |>
-  summarise(r = cor(value, value_longest, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, acquisition, reference, Index, length)) |>
-  summarise(r = mean(r, na.rm = TRUE), .by = c(reference, Index, length)) |>
-  summarise(r = min(r), .by = c(Index, length)) # The worst reference
+# Each index at the length and dimension of its tier (with m = 4 where the features have no other)
+selected <- tier_columns_at(tiers, tier_settings, embedded, all_columns, m)
 
-tiers <- convergence |>
-  arrange(Index, length) |>
-  summarise(converged = {
-    ok <- !is.na(r) & r >= 0.95
-    from <- which(rev(cumall(rev(ok))))[1] # The first length from which all are converged
-    if (is.na(from)) Inf else length[from]
-  }, .by = Index) |>
-  mutate(Tier = case_when(converged <= 2 ~ "Short", converged <= 8 ~ "Medium", .default = "Long"))
+count(selected, Tier, length, dimension, name = "Indices") |> arrange(length)
 
-# Each index at the length and dimension of its tier. The values of the long tier with m = 5 come from
-# complexity_long_tier() (stage 2 of the tiers), with m = 4 until they are in the features
-selected <- tiers |>
-  mutate(
-    length = tier_lengths[Tier],
-    dimension = tier_dimensions[Tier],
-    column = if_else(Index %in% embedded, paste0("Length_", Index, "_m", dimension, "_", length, "s"), paste0("Length_", Index, "_", length, "s")),
-    available = column %in% columns,
-    column = if_else(available, column, str_replace(column, "_m\\d+_", paste0("_m", m, "_")))
-  )
-
-count(selected, Tier, length, dimension, name = "Indices")
+# The tiers of the tier features (params.json), against those of the rules
+feature_tiers <- imap(params$tier_indices, \(t, name) tibble(Index = unlist(t$indices), Features = str_to_title(name))) |> list_rbind()
+moved <- full_join(mutate(tiers, Tier = as.character(Tier)), feature_tiers, by = "Index") |> filter(is.na(Tier) | is.na(Features) | Tier != Features)
 ```
 
+`r if (nrow(moved) == 0) "These are the tiers of the tier features used by the rules of Study 2 below (<code>tier_indices</code> of their <code>params.json</code>)." else paste0("The tier features have other tiers than the rules for ", paste0(moved$Index, collapse = ", "), ".")`
+
+### Tier features {#tier-features}
+
+The rules of Study 2 ([`rules.md`](rules.md), rules 6 and 7) use the tier features (`tier_short()`, `tier_medium()` and `tier_long()` of [`make_features.py`](make_features.py)): each index computed once, at the length, delay, dimension and tolerance of its tier, in all channels, as the median of its windows (recomputed with the tiers of the rules on 2026-11-25, in a run of their own). They use the channels present for all references, and all four recordings of each participant (those before the battery for the correlations across participants, and those after it for the test–retest reliability). The value of a recording is the mean across all these channels (the whole-scalp value), or across the channels of a region.
+
 ```{r}
-df <- data.table::fread(features_csv, select = c(identifiers, selected$column, names(spectral))) |>
+tiers_csv <- "../data/features/ds005385_tiers/features.csv"
+tier_features <- data.table::fread(tiers_csv) |>
   as_tibble() |>
+  select(all_of(identifiers), matches("^(Entropy|Information|Fractal|Complexity)_")) |>
+  rename_with(\(x) sub("^[A-Za-z]+_", "", x), -all_of(identifiers)) # Entropy_SampEn -> SampEn
+common <- Reduce(intersect, split(tier_features$channel, tier_features$reference)) # The channels present for all references
+tier_long <- tier_features |>
+  filter(channel %in% common) |>
+  pivot_longer(-all_of(identifiers), names_to = "Index") |>
+  mutate(Region = channel_region(channel)) # tiers.R (rule 7)
+rm(tier_features)
+region_n <- count(distinct(tier_long, channel, Region), Region) |> with(set_names(n, Region))
+
+# One value per recording, reference and index: the mean across all these channels (the whole scalp), and
+# across the channels of each region
+whole <- summarise(tier_long, value = mean(value), .by = c(participant_id, task, acquisition, reference, Index))
+by_region <- tier_long |>
+  summarise(value = mean(value), .by = c(participant_id, task, acquisition, reference, Index, Region)) |>
+  bind_rows(mutate(whole, Region = "Whole scalp"))
+
+# The signal-quality features (main run), averaged across the same channels
+quality_columns <- c("Quality_Interpolated", "Quality_Kurtosis", "Quality_AmplitudeVariability", "Quality_RejectedEpochs")
+quality <- data.table::fread(features_csv, select = c(identifiers, quality_columns)) |>
+  as_tibble() |>
+  filter(channel %in% common) |>
+  pivot_longer(all_of(quality_columns), names_to = "Feature") |>
+  summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Feature))
+
+# The recordings whose tier features use slightly different clean epochs than the main run
+qc_tiers <- read.csv("../data/features/ds005385_tiers/qc.csv") |>
+  left_join(select(read.csv("../data/features/ds005385/qc.csv"), participant_id, task, acquisition, prop_main = prop_interpolated), by = c("participant_id", "task", "acquisition"))
+epochs_differ <- abs(qc_tiers$prop_interpolated - qc_tiers$prop_main)
+```
+
+The `r length(common)` channels present for all references (all but TP9 and TP10, the mastoids) are `r region_n["Frontal"]` frontal (Fp, AF, F1–F8 and Fz), `r region_n["Posterior"]` posterior (P, PO and O) and `r region_n["Central"]` central (the others: FC, FT, C, T, CP and TP). The `r n_distinct(tier_long$Index)` indices have no missing values. The signal-quality features (`Quality_`) come from the main run, averaged across the same channels. The tier features were computed from the clean epochs cached on the cluster, which, for `r sum(epochs_differ > 1e-9)` of the `r nrow(qc_tiers)` recordings, are slightly different from those of the main run (preprocessed again on other machines: the proportion of interpolated channels differs by up to `r sprintf("%.3f", max(epochs_differ))`).
+
+```{r}
+df <- data.table::fread(features_csv, select = c(identifiers, intersect(selected$column, columns), names(spectral))) |>
+  as_tibble() |>
+  left_join(select(fuzzy, all_of(identifiers), any_of(selected$column)), by = identifiers) |>
   rename_with(\(x) selected$Index[match(x, selected$column)], all_of(selected$column)) |>
   rename_with(\(x) unname(spectral[x]), all_of(names(spectral))) |>
   filter(acquisition == "pre", channel %in% channels)
@@ -117,7 +152,7 @@ groups <- c(set_names(rep("Spectral", length(spectral)), spectral), set_names(se
 group_names <- c(Spectral = "Spectral features", map_chr(set_names(names(tier_lengths)), \(t) paste0(t, " tier (", tier_lengths[t], "-s windows, m = ", tier_dimensions[t], ")")))
 ```
 
-`r if (all(selected$available)) "" else paste0("The values of the long tier with *m* = ", tier_dimensions[["Long"]], " are not in the features yet, so ", paste(selected$Index[!selected$available], collapse = " and "), " are shown with *m* = ", m, ".")`
+`r if (all(selected$available)) "" else paste0("The features have no values with the dimension of their tier for ", paste(selected$Index[!selected$available], collapse = ", "), " (only the correlation dimension and distribution entropy have *m* = ", params$tiers$long_dimension, " at ", params$tiers$long_length, " s), which are therefore shown with *m* = ", m, ".")`
 
 ## Channel correlations
 
@@ -127,43 +162,14 @@ For each index, condition and reference, the matrix of the rank correlations (Sp
 long <- df |>
   pivot_longer(-c(participant_id, task, acquisition, reference, channel), names_to = "Index")
 
-correlations <- long |>
-  nest(.by = c(task, reference, Index)) |>
-  mutate(r = map(data, \(d) {
-    pivot_wider(d, id_cols = participant_id, names_from = channel, values_from = value) |>
-      select(all_of(channels)) |>
-      cor(method = "spearman", use = "pairwise.complete.obs") |>
-      as_tibble(rownames = "Channel1") |>
-      pivot_longer(-Channel1, names_to = "Channel2", values_to = "rho")
-  })) |>
-  select(-data) |>
-  unnest(r)
-
-# Off-diagonal pairs, once each, with the regions of their channels
-pairs <- correlations |>
-  filter(match(Channel1, channels) < match(Channel2, channels)) |>
-  mutate(Comparison = case_when(
-    regions[Channel1] == regions[Channel2] ~ paste("Within", tolower(regions[Channel1])),
-    regions[Channel1] == "Frontal" & regions[Channel2] == "Posterior" ~ "Frontal vs. posterior", # Channel1 comes first
-    .default = "Other"
-  ))
+# The correlations between channels, and their pairs by region (figures.R, shared with the paper)
+correlations <- channel_correlations(long, channels)
+pairs <- channel_pairs(correlations, channels, regions)
 
 medians <- summarise(pairs, rho = median(rho, na.rm = TRUE), .by = c(task, reference, Index))
 
-# Order within each group: hierarchical clustering of the correlations between channels of each index,
-# in all conditions and references (Euclidean distance: the level and the shape of the pattern)
-patterns <- pairs |>
-  mutate(key = paste(task, reference, Channel1, Channel2)) |>
-  select(Index, key, rho) |>
-  pivot_wider(names_from = key, values_from = rho)
-index_order <- map(names(group_names), \(g) {
-  x <- filter(patterns, groups[Index] == g)
-  if (nrow(x) < 3) {
-    return(x$Index)
-  }
-  x$Index[hclust(dist(as.matrix(select(x, -Index))), method = "average")$order]
-}) |>
-  unlist()
+# Order within each group: by the similarity of their patterns (figures.R, as in the paper)
+index_order <- pattern_order(pairs, groups, names(group_names))
 
 n_columns <- 8
 plot_group <- function(condition, ref, group) {
@@ -282,29 +288,14 @@ The median correlation of the pairs of channels within the frontal and within th
 
 ```{r}
 #| label: fig-channels-regions
-#| fig-cap: "Correlations between channels within and between regions (eyes closed)"
+#| fig-cap: "Correlations between channels within and between regions (eyes closed; the figure of the paper)"
 #| fig-width: 10
 #| fig-height: !expr 0.14 * length(index_order) + 2
 
-regional <- pairs |>
-  filter(Comparison %in% c("Within frontal", "Within posterior", "Frontal vs. posterior")) |>
-  summarise(rho = median(rho, na.rm = TRUE), .by = c(task, reference, Index, Comparison)) |>
+regional <- regional_medians(pairs) |>
   mutate(reference = factor(reference, levels = names(references), labels = references))
 
-regional |>
-  filter(task == "EyesClosed") |>
-  mutate(
-    Index = factor(Index, levels = rev(index_order)),
-    Group = factor(groups[as.character(Index)], levels = names(group_names))
-  ) |>
-  ggplot(aes(x = rho, y = Index, color = Comparison)) +
-  geom_vline(xintercept = 0, linewidth = 0.3, color = "grey60") +
-  geom_point(size = 1.2) +
-  facet_grid(Group ~ reference, scales = "free_y", space = "free_y") +
-  scale_color_manual(values = c("Within frontal" = "#E69F00", "Within posterior" = "#56B4E9", "Frontal vs. posterior" = "#000000")) +
-  labs(x = "Median correlation between channels (ρ)", y = NULL, color = NULL) +
-  theme_modern() +
-  theme(axis.text.y = element_text(size = 6), legend.position = "bottom")
+plot_regions(regional, "EyesClosed", index_order, groups, names(group_names)) # figures.R, also in the paper
 ```
 
 ```{r}
@@ -322,3 +313,218 @@ reversed <- regional |>
 ```
 
 With the eyes closed, the median correlation between channels (across indices) is `r closed("mastoids")` with the linked mastoids, `r closed("average")` with the average reference and `r closed("csd")` with the CSD. Part of it is shared by construction: all channels share the mastoid reference, and volume conduction spreads activity across neighbouring channels with the first two references, which the CSD attenuates. The CSD is therefore the strictest test of whether the channels agree. With it, channels within a region agree more (median `r gap_of("csd", "Within frontal")` within the frontal and `r gap_of("csd", "Within posterior")` within the posterior channels) than frontal with posterior channels (`r gap_of("csd", "Frontal vs. posterior")`). With the average reference, `r nrow(reversed)` indices correlate negatively between frontal and posterior channels (`r paste0(reversed$Index, " (", sprintf("%.2f", reversed$rho), ")", collapse = ", ")`), so that averaging them across the scalp cancels their differences between participants: the average reference subtracts the mean of all channels from each, which can reverse the sign of an index across the scalp.
+
+## Whole-scalp or regional values {#regions}
+
+Single channels are noisy, so the correlations between them above underestimate how much the regions agree. By rule 7 of the calibration ([`rules.md`](rules.md), written before these analyses were run), the question is decided on the means of the [tier features](#tier-features) across the frontal and across the posterior channels, with the CSD, which does not spread activity across the scalp: in each condition, the Spearman correlation across participants between the frontal and the posterior values (recordings before the battery), divided by the square root of the product of their test–retest reliabilities (Spearman, before vs. after the battery). This disattenuated correlation estimates how well the two regions would agree without the noise of each, so that a value below 1 means that they order the participants differently. An index is *regional* when it is below 0.50 in both conditions: its frontal and posterior values are then both kept for the structure (Study 3, with every reference, so that the items are the same for its invariance). The others are *uniform*, and keep the mean of all `r length(common)` channels. The other references are shown for comparison.
+
+The threshold was 0.80 when the rule was written. It was changed to 0.50 on 2026-11-26, after the rule was applied to these data: with 0.80, almost all indices were regional, including those whose channels all correlate positively ([above](#channel-correlations)), with regions that agree only moderately, while the aim was to keep regional values for the indices whose regions follow a different pattern. The result of the threshold written beforehand is given too.
+
+```{r}
+rule7 <- region_rule(by_region) # tiers.R
+patterns <- region_criteria(rule7, threshold = 0.50) # With the CSD
+pattern <- with(patterns, set_names(Pattern, Index))
+pattern_original <- with(region_criteria(rule7, threshold = 0.80), set_names(Pattern, Index)) # The threshold written beforehand
+indices_order <- index_order[index_order %in% names(pattern)] # The order of the correlations between channels, by tier
+tier_groups <- setdiff(names(group_names), "Spectral")
+reference_levels <- c("CSD", "Average", "Linked mastoids")
+```
+
+```{r}
+#| label: fig-regions-rule
+#| fig-cap: "Correlation across participants between the frontal and the posterior values of each index, disattenuated by their test–retest reliabilities (recordings before the battery). Dashed: the threshold of rule 7 (0.50), which applies to the CSD; dotted: the threshold written beforehand (0.80); crosses: values beyond the axis, drawn at its limit."
+#| fig-width: 10
+#| fig-height: !expr 0.14 * length(indices_order) + 2
+
+rule7 |>
+  mutate(task = conditions[task], reference = factor(references[reference], levels = reference_levels)) |>
+  plot_disattenuated(indices_order, groups, tier_groups) # figures.R
+```
+
+```{r}
+f2 <- \(x) sprintf("%.2f", x)
+and_list <- \(x) if (length(x) < 2) paste(x) else paste0(paste(x[-length(x)], collapse = ", "), " and ", x[length(x)])
+dis <- \(ref, condition, column = "disattenuated") median(rule7[[column]][rule7$reference == ref & rule7$task == condition], na.rm = TRUE)
+n_pattern <- \(p) sum(pattern == p)
+csd7 <- rule7 |>
+  filter(reference == "csd") |>
+  select(Index, task, r, disattenuated) |>
+  pivot_wider(names_from = task, values_from = c(r, disattenuated))
+regional <- csd7 |>
+  filter(pattern[Index] == "Regional") |>
+  arrange(pmax(disattenuated_EyesClosed, disattenuated_EyesOpen))
+closed_only <- csd7 |>
+  filter(pattern[Index] != "Regional", disattenuated_EyesClosed < 0.50) |>
+  arrange(disattenuated_EyesClosed)
+uniform_original <- names(pattern_original)[pattern_original == "Uniform"]
+negative <- csd7 |>
+  filter(r_EyesClosed < 0) |>
+  arrange(r_EyesClosed)
+above_one <- filter(rule7, reference == "csd", disattenuated > 1)
+undefined <- filter(rule7, is.na(disattenuated))
+
+# The test-retest reliability of the values of each channel (median across channels), region and the whole scalp
+reliability_of <- function(data, by) {
+  data |>
+    pivot_wider(names_from = acquisition, values_from = value) |>
+    summarise(reliability = cor(pre, post, method = "spearman", use = "complete.obs"), .by = all_of(by))
+}
+value_levels <- c("Channel", "Frontal", "Central", "Posterior", "Whole scalp")
+value_reliability <- tier_long |>
+  select(-Region) |>
+  reliability_of(c("task", "reference", "Index", "channel")) |>
+  summarise(reliability = median(reliability, na.rm = TRUE), .by = c(task, reference, Index)) |>
+  mutate(Region = "Channel") |>
+  bind_rows(reliability_of(by_region, c("task", "reference", "Index", "Region"))) |>
+  mutate(Region = factor(Region, levels = value_levels))
+reliability_summary <- value_reliability |>
+  summarise(reliability = median(reliability, na.rm = TRUE), .by = c(task, reference, Region))
+rel_range <- \(region, ref = "csd") paste(f2(range(reliability_summary$reliability[reliability_summary$Region == region & reliability_summary$reference == ref])), collapse = "–")
+# The share of the indices whose posterior values (CSD) are more reliable than their whole-scalp values
+posterior_better <- value_reliability |>
+  filter(reference == "csd", Region %in% c("Posterior", "Whole scalp")) |>
+  pivot_wider(names_from = Region, values_from = reliability) |>
+  summarise(share = mean(Posterior > `Whole scalp`), .by = task)
+```
+
+With the CSD, the median disattenuated correlation between the frontal and the posterior values (across indices) is `r f2(dis("csd", "EyesClosed"))` with the eyes closed and `r f2(dis("csd", "EyesOpen"))` with the eyes open (not disattenuated: `r f2(dis("csd", "EyesClosed", "r"))` and `r f2(dis("csd", "EyesOpen", "r"))`), against `r f2(dis("average", "EyesClosed"))` and `r f2(dis("average", "EyesOpen"))` with the average reference and `r f2(dis("mastoids", "EyesClosed"))` and `r f2(dis("mastoids", "EyesOpen"))` with the linked mastoids. With these two references, which share signal across the scalp, the regions order the participants the same way up to their noise; with the CSD, they agree less, though positively for all but `r sum(csd7$r_EyesClosed < 0 | csd7$r_EyesOpen < 0)` indices (`r sum(csd7$disattenuated_EyesClosed >= 0.50 & csd7$disattenuated_EyesOpen >= 0.50)` of the `r nrow(csd7)` are at 0.50 or more in both conditions). By rule 7, `r n_pattern("Regional")` of the `r length(pattern)` indices are regional (`r and_list(paste0(regional$Index, " (", f2(regional$disattenuated_EyesClosed), " and ", f2(regional$disattenuated_EyesOpen), ")"))`, eyes closed and open)`r if (n_pattern("Undecided") > 0) paste0(", ", n_pattern("Undecided"), " undecided (", and_list(names(pattern)[pattern == "Undecided"]), ": a reliability not positive in a condition)") else ""`, and the `r n_pattern("Uniform")` others uniform. The frontal and posterior values of `r nrow(negative)` indices correlate negatively with the eyes closed (`r and_list(paste0(negative$Index, " (", f2(negative$r_EyesClosed), ")"))`, not disattenuated), so that their whole-scalp mean cancels out. `r nrow(closed_only)` other indices are below 0.50 with the eyes closed only; the lowest are ordinal and symbolic entropies (`r and_list(paste0(head(closed_only$Index, 8), " (", f2(head(closed_only$disattenuated_EyesClosed, 8)), " and ", f2(head(closed_only$disattenuated_EyesOpen, 8)), ")"))`, eyes closed and open), whose frontal and posterior values agree more with the eyes open, when alpha no longer dominates the posterior channels. With the threshold written beforehand (0.80), `r sum(pattern_original == "Regional")` indices would be regional, all but `r and_list(uniform_original)`. `r if (nrow(above_one) > 0) paste0("With the CSD, the disattenuated correlations above 1 (", and_list(paste0(above_one$Index, " ", f2(above_one$disattenuated), " with the ", tolower(conditions[above_one$task]))), ") come from low reliabilities, which make the correction unstable; with the other references, values a little above 1 are expected from sampling error, the regions agreeing up to their noise.") else ""` `r if (nrow(undefined) > 0) paste0("The correction is undefined when a reliability is not positive (", and_list(paste0(undefined$Index, " with the ", tolower(references[undefined$reference]), ", ", tolower(conditions[undefined$task]))), ").") else ""`
+
+The whole-scalp values are more reliable than those of a channel, but not than the posterior values (@tbl-region-reliability): with the CSD, the median test–retest reliability of the indices is `r rel_range("Channel")` for a channel, `r rel_range("Frontal")` for the frontal, `r rel_range("Central")` for the central and `r rel_range("Posterior")` for the posterior values, and `r rel_range("Whole scalp")` for the whole scalp (ranges across conditions), and the posterior values are more reliable than the whole-scalp ones for `r paste0(round(100 * posterior_better$share[posterior_better$task == "EyesClosed"]), "%")` of the indices with the eyes closed and `r paste0(round(100 * posterior_better$share[posterior_better$task == "EyesOpen"]), "%")` with the eyes open. The frontal values are the least reliable of the regions, and the central values, reported for comparison (rule 7), are about as reliable as the whole scalp.
+
+```{r}
+#| label: tbl-region-reliability
+#| tbl-cap: "Test–retest reliability of the values of a channel (median across channels), of each region and of the whole scalp (number of channels in brackets): median across indices (Spearman's ρ, before vs. after the battery)"
+
+channel_counts <- c(Channel = "median", region_n, `Whole scalp` = length(common))
+reliability_summary |>
+  mutate(Region = factor(paste0(Region, " (", channel_counts[as.character(Region)], ")"), levels = paste0(value_levels, " (", channel_counts[value_levels], ")"))) |>
+  arrange(Region) |>
+  pivot_wider(names_from = Region, values_from = reliability) |>
+  mutate(task = conditions[task], reference = references[reference]) |>
+  arrange(task, match(reference, reference_levels)) |>
+  rename(Condition = task, Reference = reference) |>
+  mutate(across(where(is.numeric), f2)) |>
+  knitr::kable(align = "llrrrrr")
+```
+
+::: {.callout-note collapse="true" title="Frontal and posterior values of each index, with the CSD"}
+
+```{r}
+#| label: tbl-regions-indices
+#| tbl-cap: "Frontal and posterior values of each index with the CSD: their correlation across participants (ρ), disattenuated by their test–retest reliabilities, and the reliabilities of the frontal, posterior and whole-scalp values (mean of the two conditions), by tier"
+
+value_reliability |>
+  filter(reference == "csd", Region %in% c("Frontal", "Posterior", "Whole scalp")) |>
+  summarise(reliability = mean(reliability), .by = c(Index, Region)) |>
+  pivot_wider(names_from = Region, values_from = reliability, names_prefix = "Reliability: ") |>
+  right_join(csd7, by = "Index") |>
+  mutate(Tier = groups[Index], Pattern = pattern[Index]) |>
+  arrange(match(Index, indices_order)) |>
+  select(Tier, Index, Pattern,
+    `ρ (closed)` = r_EyesClosed, `Disattenuated (closed)` = disattenuated_EyesClosed,
+    `ρ (open)` = r_EyesOpen, `Disattenuated (open)` = disattenuated_EyesOpen, starts_with("Reliability")
+  ) |>
+  mutate(across(where(is.numeric), f2)) |>
+  knitr::kable(align = "lllrrrrrrr")
+```
+
+:::
+
+::: {.callout-note title="Whole-scalp or regional values"}
+By rule 7 (threshold 0.50, changed from 0.80 after it was applied), `r n_pattern("Regional")` of the `r length(pattern)` indices are regional, and their frontal and posterior values are kept for the structure, with every reference: `r and_list(regional$Index)``r if (n_pattern("Undecided") > 0) paste0(" (", and_list(names(pattern)[pattern == "Undecided"]), " undecided)") else ""`. The `r n_pattern("Uniform")` others keep the mean of all channels.
+:::
+
+## References {#references}
+
+The paper recommends the CSD, the reference-free estimate that high-density montages allow, and asks whether the linked mastoids, which low-density montages (16–32 channels, where neither the CSD nor the average reference is accurate) are left with, are good enough for each index. By rule 6 of the calibration ([`rules.md`](rules.md)), with the whole-scalp values of the [tier features](#tier-features) (the mean of the `r length(common)` channels), and in each condition, the mastoid values must:
+
+- order the participants as the CSD values do: the lower bound of the 95% bootstrap interval of their Spearman correlation across participants (recordings before the battery; 2,000 samples of participants, seed 42) above 0.80;
+- be as reliable: their test–retest reliability (Spearman, before vs. after the battery) at most 0.05 below that of the CSD values;
+- not follow the signal quality more (TP9 and TP10 are near the neck muscles): their largest |ρ| across participants with the four `Quality_` features (with the same reference and channels, before the battery) at most 0.10 above that of the CSD values.
+
+The worse condition counts, and an index that fails a criterion is flagged. When the rule was written, a flag meant that the index is recommended with the CSD only; after the rule was applied, a flag on the agreement alone was read differently ([below](#reading-rule-6), and [`rules.md`](rules.md)), the criteria and their result being unchanged. The average reference is assessed by the same criteria, for comparison.
+
+```{r}
+rule6 <- reference_rule(whole, quality) # tiers.R (2,000 bootstrap samples)
+criteria6 <- reference_criteria(rule6)
+```
+
+```{r}
+#| label: fig-references
+#| fig-cap: "The criteria of rule 6 for the linked mastoids and the average reference, against the CSD, in the worse condition (whole-scalp values). Dashed: the thresholds; hollow points fail the criterion."
+#| fig-width: 10
+#| fig-height: !expr 0.14 * length(indices_order) + 2
+
+criteria6 |>
+  mutate(reference = factor(references[reference], levels = reference_levels)) |>
+  plot_references(indices_order, groups, tier_groups) # figures.R
+```
+
+```{r}
+n_flagged <- \(ref) sum(criteria6$flagged[criteria6$reference == ref])
+n_fails <- \(ref, criterion) sum(criteria6[[criterion]][criteria6$reference == ref])
+passing <- \(ref) criteria6 |>
+  filter(reference == ref, !flagged) |>
+  arrange(desc(lower))
+fails_only <- \(ref, criterion) {
+  others <- setdiff(c("fails_agreement", "fails_reliability", "fails_noise"), criterion)
+  criteria6 |>
+    filter(reference == ref, .data[[criterion]], !if_any(all_of(others))) |>
+    nrow()
+}
+med6 <- \(ref, condition, column) median(rule6[[column]][rule6$reference == ref & rule6$task == condition], na.rm = TRUE)
+flagged_reasons <- \(ref) criteria6 |>
+  filter(reference == ref, flagged) |>
+  mutate(Reasons = pmap_chr(list(fails_agreement, fails_reliability, fails_noise), \(a, r, n) paste(c("agreement", "reliability", "signal quality")[c(a, r, n)], collapse = ", "))) |>
+  arrange(Index)
+mastoid_low_rel <- criteria6 |>
+  filter(reference == "mastoids", fails_reliability) |>
+  arrange(reliability_diff)
+# The indices that the mastoids measure less well: less reliable, or following the signal quality more
+worse <- flagged_reasons("mastoids") |>
+  filter(fails_reliability | fails_noise) |>
+  mutate(Reasons = pmap_chr(list(fails_reliability, fails_noise), \(r, n) paste(c("reliability", "signal quality")[c(r, n)], collapse = " and ")))
+
+# For comparison (not part of the rule): the agreement of the regional values
+region_agreement <- by_region |>
+  filter(acquisition == "pre") |>
+  pivot_wider(names_from = reference, values_from = value) |>
+  summarise(across(c(mastoids, average), \(x) cor(x, csd, method = "spearman")), .by = c(task, Index, Region))
+agree_region <- \(region, condition, ref = "mastoids") median(region_agreement[[ref]][region_agreement$Region == region & region_agreement$task == condition])
+```
+
+The linked mastoids are good enough, by rule 6, for `r nrow(passing("mastoids"))` of the `r n_distinct(criteria6$Index)` indices: `r and_list(paste0(passing("mastoids")$Index, " (lower bound ", f2(passing("mastoids")$lower), ")"))`. The other `r n_flagged("mastoids")` are flagged, `r fails_only("mastoids", "fails_agreement")` of them on the agreement alone. The mastoid values order the participants differently from the CSD values: their median correlation (across indices) is `r f2(med6("mastoids", "EyesClosed", "agreement"))` with the eyes closed and `r f2(med6("mastoids", "EyesOpen", "agreement"))` with the eyes open (lower bounds `r f2(med6("mastoids", "EyesClosed", "lower"))` and `r f2(med6("mastoids", "EyesOpen", "lower"))`), and `r n_fails("mastoids", "fails_agreement")` indices fail the agreement. But they are not less reliable (median test–retest reliability `r f2(med6("mastoids", "EyesClosed", "reliability"))` and `r f2(med6("mastoids", "EyesOpen", "reliability"))`, against `r f2(med6("csd", "EyesClosed", "reliability"))` and `r f2(med6("csd", "EyesOpen", "reliability"))` with the CSD), and do not follow the signal quality more (median largest |ρ| `r f2(med6("mastoids", "EyesClosed", "noise"))` and `r f2(med6("mastoids", "EyesOpen", "noise"))`, against `r f2(med6("csd", "EyesClosed", "noise"))` and `r f2(med6("csd", "EyesOpen", "noise"))`). Still, `r n_fails("mastoids", "fails_reliability")` indices are less reliable with the mastoids by more than the rule allows (the largest differences: `r and_list(paste0(head(mastoid_low_rel$Index, 5), " (", f2(head(mastoid_low_rel$reliability_diff, 5)), ")"))`), and `r n_fails("mastoids", "fails_noise")` follow the signal quality more.
+
+The average reference agrees more with the CSD (median correlation `r f2(med6("average", "EyesClosed", "agreement"))` and `r f2(med6("average", "EyesOpen", "agreement"))`), and passes the three criteria for `r nrow(passing("average"))` indices; the `r n_flagged("average")` others are `r and_list(paste0(flagged_reasons("average")$Index, " (", flagged_reasons("average")$Reasons, ")"))`.
+
+The disagreement is largest in the frontal channels. For comparison (not part of the rule), the median correlation between the mastoid and the CSD values (across indices, eyes closed) is `r f2(agree_region("Frontal", "EyesClosed"))` for the frontal values, `r f2(agree_region("Central", "EyesClosed"))` for the central values and `r f2(agree_region("Posterior", "EyesClosed"))` for the posterior values, against `r f2(agree_region("Whole scalp", "EyesClosed"))` for the whole scalp (eyes open: `r f2(agree_region("Frontal", "EyesOpen"))`, `r f2(agree_region("Central", "EyesOpen"))`, `r f2(agree_region("Posterior", "EyesOpen"))` and `r f2(agree_region("Whole scalp", "EyesOpen"))`).
+
+### Reading rule 6 {#reading-rule-6}
+
+The two references are computed from the same clean epochs of the same recording, so that, if they measured the same thing, they would agree almost perfectly. Yet the mastoid values agree with the CSD values (median `r f2(med6("mastoids", "EyesClosed", "agreement"))` and `r f2(med6("mastoids", "EyesOpen", "agreement"))`) about as much as the CSD values agree with themselves after the 2-h battery (median test–retest reliability `r f2(med6("csd", "EyesClosed", "reliability"))` and `r f2(med6("csd", "EyesOpen", "reliability"))`). Since the mastoid values are as reliable as the CSD values and follow the signal quality no more, the difference is not one of noise but of what is measured: with a shared reference, every channel carries the activity common to the scalp, and the frontal and posterior values agree up to their noise ([above](#regions)), while the CSD keeps the local activity of each region. The disagreement is largest in the frontal channels, where the CSD values are also the least reliable (median test–retest reliability `r rel_range("Frontal")`, against `r rel_range("Posterior")` for the posterior values), so that the CSD is not a ground truth there either.
+
+A flag on the agreement alone is therefore read as the two references not being interchangeable, not as the mastoids measuring the index less well (a reading decided after the rule was applied, with its criteria and result unchanged; [`rules.md`](rules.md)). The indices that the mastoids measure less well are those that fail the reliability or the signal-quality criterion: `r nrow(worse)` of the `r n_distinct(criteria6$Index)`, `r and_list(paste0(worse$Index, " (", worse$Reasons, ")"))`.
+
+::: {.callout-note collapse="true" title="The criteria of each index"}
+
+```{r}
+#| label: tbl-references-indices
+#| tbl-cap: "The criteria of rule 6 for each index, in the worse condition: the correlation with the CSD values (ρ) and the lower bound of its bootstrap interval, and the differences in test–retest reliability and in the largest |ρ| with the signal-quality features (the reference's minus the CSD's)"
+
+criteria6 |>
+  mutate(Status = if_else(flagged, "Flagged", "Good enough")) |>
+  select(Index, reference, Status, rho, lower, reliability_diff, noise_diff) |>
+  mutate(across(where(is.numeric), f2)) |>
+  pivot_wider(names_from = reference, values_from = c(Status, rho, lower, reliability_diff, noise_diff), names_glue = "{reference}_{.value}") |>
+  mutate(Tier = groups[Index]) |>
+  arrange(match(Index, indices_order)) |>
+  select(Tier, Index, starts_with("mastoids"), starts_with("average")) |>
+  rename_with(\(x) str_replace_all(x, c("^mastoids_" = "Mastoids: ", "^average_" = "Average: ", "rho$" = "ρ", "lower$" = "lower bound", "reliability_diff$" = "Δ reliability", "noise_diff$" = "Δ quality"))) |>
+  knitr::kable(align = "llllrrrrlrrrr")
+```
+
+:::
+
+::: {.callout-note title="Are the linked mastoids good enough?"}
+By rule 6, the mastoid values are interchangeable with the CSD values for `r nrow(passing("mastoids"))` of the `r n_distinct(criteria6$Index)` indices (`r and_list(passing("mastoids")$Index)`). For the others, the two references measure different things (median correlation about `r f2(median(rule6$agreement[rule6$reference == "mastoids"]))`), but the mastoid values are as reliable as the CSD values and follow the signal quality no more. The mastoids therefore remain usable with low-density montages, as a measure of the activity common to the scalp rather than of local activity, and their values should not be compared or pooled with CSD values. The `r nrow(worse)` indices that the mastoids measure less well are not recommended with them: `r and_list(worse$Index)`.
+:::
