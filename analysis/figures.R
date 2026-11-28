@@ -8,6 +8,7 @@
 get_curves <- function(data, curve, optimum, scale = 1, floor = FALSE) {
   keys <- c("participant_id", "task", "acquisition", "reference")
   curves <- data |>
+    select(all_of(keys), starts_with(curve)) |> # Before pivoting: the other columns would be repeated for each x (memory)
     pivot_longer(starts_with(curve), names_to = "x", names_prefix = curve, names_transform = list(x = as.integer), values_to = "y") |>
     summarise(y = mean(y, na.rm = TRUE), .by = c(all_of(keys), x)) |>
     mutate(x = x * scale)
