@@ -1319,6 +1319,79 @@ Temporal asymmetry belongs to none of them.
 
 For the recommendations, this would argue for one index per family rather than per community, and for saying, for each, which spectral feature it mostly re-expresses.
 
+## Recommended indices {#recommended}
+
+The recommendations of the paper name a few indices that map this structure, so that a study can cover it with a handful of indices rather than one or all. They are chosen on this sample only, by rule 13 of [`rules.md`](rules.md). The rule was added on 2026-11-30, after the replication on PREDICT ([fourth report](4_replication.html)) was seen, which tests them by rule 14:
+
+- **One per community (the full map).** In each community, the items whose test–retest reliability (as in the [redundancy](#choosing) step) is within 0.05 of the community's most reliable item are eligible. Of those, the most central is chosen: the largest absolute network loading on its community. When other eligible items have a loading within 0.05 of it, the one with the fewest settings is chosen among them, then the one at least twice as fast as all the others (the embedding features, not timed, count as the slowest), and otherwise the most central.
+- **One per family (the minimal set).** Each family of the [interpretation](#interpretation) (aperiodic, embedding diversity, alpha rhythmicity, increments and unpredictability), and temporal asymmetry, which is in none, takes the index of its communities that correlates most with the other items of the family (the largest mean squared Pearson correlation).
+
+```{r}
+#| label: recommended
+
+# Rule 13 (rules.md): in each community, the eligible items (reliability within 0.05 of the community's best), and
+# the most central of them (the largest absolute loading on the community); among the eligible items within 0.05 of
+# that loading, the fewest settings, then the fastest (the embedding features, not timed, last)
+item_key <- \(x) { # The key of an item in index_settings and timing (the outputs of a function share its key)
+  n <- short_name(item_index(x))
+  if_else(n %in% names(index_settings), n, str_remove(n, "_.*"))
+}
+candidates <- main_tree |>
+  select(index, community, loading) |>
+  left_join(reliability, by = "index") |>
+  mutate(key = item_key(index), n_settings = lengths(index_settings[key]), centrality = abs(loading)) |>
+  left_join(select(timing, key = index, Time = time_ms), by = "key") |>
+  mutate(eligible = Reliability >= max(Reliability) - 0.05, .by = community) |>
+  mutate(central = eligible & centrality >= max(centrality[eligible]) - 0.05, .by = community)
+# Among the eligible items within 0.05 of the largest loading: the fewest settings, then the one at least twice as fast
+# as all the others (the embedding features, not timed, count as the slowest), otherwise the most central
+pick <- function(d) {
+  d <- filter(d, central)
+  if (nrow(d) == 1) return(mutate(d, Rule = "centrality"))
+  d <- filter(d, n_settings == min(n_settings))
+  if (nrow(d) == 1) return(mutate(d, Rule = "settings"))
+  time <- coalesce(d$Time, Inf)
+  fastest <- which.min(time)
+  if (is.finite(time[fastest]) && all(time[-fastest] >= 2 * time[fastest])) return(mutate(d[fastest, ], Rule = "time"))
+  mutate(slice_max(d, centrality, n = 1, with_ties = FALSE), Rule = "centrality")
+}
+recommended <- candidates |>
+  nest(.by = community, .key = "d") |>
+  mutate(d = map(d, pick)) |>
+  unnest(d) |>
+  left_join(select(interpretation, dimension, community, Label, Family), by = "community") |>
+  arrange(match(community, main_communities$community))
+
+# The minimal set: in each family, the index chosen for one of its communities that correlates most with the other
+# items of the family (mean squared correlation, Pearson, across participants)
+r_main <- cor(x_main, use = "pairwise.complete.obs")
+family_of_item <- with(left_join(main_tree, select(interpretation, community, Family), by = "community"), set_names(Family, index))
+recommended <- recommended |>
+  mutate(
+    family_fit = map2_dbl(index, Family, \(i, f) mean(r_main[i, setdiff(names(family_of_item)[family_of_item == f], i)]^2)),
+    family_fit = if_else(is.nan(family_fit), NA_real_, family_fit), # A family of one item
+    minimal = family_fit == max(family_fit, na.rm = TRUE) | n() == 1,
+    .by = Family
+  ) |>
+  mutate(minimal = coalesce(minimal, FALSE))
+stopifnot(sum(recommended$minimal) == n_distinct(recommended$Family))
+```
+
+```{r}
+#| label: tbl-recommended
+#| tbl-cap: "Recommended indices: the index chosen in each community (the full map), and in bold the one chosen in each family (the minimal set). Loading: on its community. Reliability: test–retest (Spearman, mean across conditions and references). Settings: number of settings other than the window length. Time: median per 8-s window (ms; not measured for the embedding features). Rule: what decided between the eligible items (centrality: the largest loading, when no other rule decided; settings: the fewest settings; time: at least twice as fast). Family fit: mean squared correlation with the other items of its family."
+
+recommended |>
+  transmute(
+    Dimension = paste0("H", dimension), Community = community, Label, Family,
+    Index = if_else(minimal, paste0("**", short_name(index), "**"), short_name(index)),
+    Loading = loading, Reliability, Settings = n_settings, Time, Rule, `Family fit` = family_fit
+  ) |>
+  knitr::kable(digits = 2)
+```
+
+The full map has `r nrow(recommended)` indices, one per community, and the minimal set `r sum(recommended$minimal)`, one per family: `r combine(sprintf("%s (%s)", short_name(recommended$index[recommended$minimal]), str_to_lower(recommended$Family[recommended$minimal])))`. Whether they cover, and represent, the structure of an independent dataset is tested on PREDICT ([fourth report](4_replication.html#recommended)).
+
 ## Paper Figures {#paper-figures}
 
 The figures of the paper that come from this report are made and saved here, in `paper/figures/` (PDF and PNG), since the paper cannot compute them when it is rendered (the bootstraps take about an hour). They have no legends: the caption explains them in the paper. The numbers of the paper's Study 3 are saved with them ([Results](#paper-results)), so that the paper states the values of this report.
@@ -1490,6 +1563,8 @@ study3 <- list(
     tibble(structure = "Main", index = main_tree$index, dimension = as.character(main_tree$dimension)),
     list_rbind(imap(solutions, \(membership, name) tibble(structure = name, index = main_tree$index, dimension = as.character(membership[main_tree$index]))))
   ),
+  # The recommended indices (rule 13, added on 2026-11-30): one per community, and the minimal set, one per family
+  recommended = transmute(recommended, index, Index = nice_name(index), dimension, community, Label, Family, loading, Reliability, Settings = n_settings, Time, Rule, family_fit, minimal),
   EGAnet = as.character(packageVersion("EGAnet")),
   sensitivity = list(
     ega = ega_table(boot_608), agreement = sensitivity_agreement, n_pairs = sum(index_flags_608$Redundant),

@@ -62,13 +62,15 @@ The user's request: a short Study 4 that replicates the main findings on an inde
    ```
    Then `./hpc pull ds005486` (which brings `features_windows.csv.gz`, not the epoch-level file).
 
-   **Done on 2026-11-30, except for two recordings and the summary.** sub-054 and sub-055 (day 0) failed because their headers name other files, and the summary failed on the missing 24-s Katz column. Both are fixed (`AGENTS.md`, 2026-11-30). The two recordings were resubmitted alone (jobs 11865145–11865158), followed by a combine of all 301 recordings (11865159) and the summary (11865160). Once the summary is done, pull with `./hpc pull ds005486`. Expect 300 recordings: sub-020 day 0 stays excluded.
-3. **`analysis/4_replication.qmd`**, a short report applying rules 8–12 with the functions of `tiers.R`, `figures.R` and `3_structure.qmd` (to be moved to a shared file where needed). Reading PREDICT:
+   **Done on 2026-11-30, except for two recordings and the summary.** sub-054 and sub-055 (day 0) failed because their headers name other files, and the summary failed on the missing 24-s Katz column. Both are fixed (`AGENTS.md`, 2026-11-30). The two recordings were resubmitted alone (jobs 11865145–11865158), followed by a combine of all 301 recordings (11865159) and the summary (11865160).
+
+   **Finished and pulled on 2026-11-30** into `data/features/ds005486/`: 300 recordings (sub-020 day 0 excluded). There are 156 day-0 and 144 day-2 recordings, but **141 participants have both**: sub-014, sub-015 and sub-020 have day 2 only. So the test–retest of rules 8–11 has 141 participants. Details are in `AGENTS.md` (2026-11-30).
+3. **`analysis/4_replication.qmd`**: **drafted and rendered on 2026-11-30**; 18 of the 23 tests with a yes-or-no criterion replicate (results and the readings to confirm in `AGENTS.md`, 2026-11-30). The readings Claude chose where the rules were not explicit were confirmed by the user the same day (`rules.md`, under rule 12). Still to do: the user's reading of the results; Study 4 in `workflow.dot` (the report has no workflow figure yet). As planned, it is a short report applying rules 8–12 with the functions of `tiers.R` and `3_structure.qmd` (a few of the latter repeated, not moved to a shared file, so that its caches stay valid). Reading PREDICT:
    - the task `rest` is the eyes closed;
    - `ses-00` stands for `pre` and `ses-02` for `post` (the `acquisition` of `tiers.R`);
    - the session is read as "00"/"02" or 0/2 depending on the reader.
    The comparisons need Study 3's items, communities and solutions, from `paper/figures/structure.rds` or a file saved by `3_structure.qmd`.
-4. **The paper's Study 4:** a short Method (dataset, what is fixed) and Results (one paragraph per rule, a table of the replication tests), and a sentence in the Introduction and the General Discussion. Cite the PREDICT protocol and results papers (check them on Crossref).
+4. **The paper's Study 4:** drafted on 2026-11-30, to be read by the user. It has the Method, the Results (in the user's order: the structure and the recommended indices first, then the parameters), `fig-replication`, `tbl-replication` and a Discussion, plus PREDICT in *Dataset* and *Preprocessing* and a sentence in the Introduction. The PREDICT references were checked on Crossref. The recommended indices are chosen in Study 3 (rule 13) and tested in Study 4 (rule 14), both added after the results of rules 8–12 were seen (`AGENTS.md`, 2026-11-30). Still to do: the General Discussion and its table of recommendations, which should name the minimal set and the full map.
 
 ## Conventions
 

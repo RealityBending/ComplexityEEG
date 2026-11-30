@@ -15,9 +15,9 @@ This study is a follow-up of [*The Structure of Chaos*](https://github.com/Domin
 3. Choose the parameters of the complexity indices and the window length of each tier of indices (Study 1, [analysis/1_parameters.qmd](analysis/1_parameters.qmd)) on the calibration sample, by rules written beforehand ([analysis/rules.md](analysis/rules.md))
 4. Compare the indices between scalp locations and references (Study 2, [analysis/2_location.qmd](analysis/2_location.qmd)), on the calibration sample
 5. Estimate the structure of the indices with EGA and assess its stability (Study 3, [analysis/3_structure.qmd](analysis/3_structure.qmd)), on the other 500 participants *(pipeline: bootstrapped hierarchical EGA in one condition and reference, and its invariance in the others)*
-6. Replicate the main findings on an independent dataset, [PREDICT](https://openneuro.org/datasets/ds005486) (Study 4), with everything decided in Studies 1–3 applied unchanged *(planned: its rules are in [analysis/rules.md](analysis/rules.md))*
+6. Replicate the main findings on an independent dataset, [PREDICT](https://openneuro.org/datasets/ds005486) (Study 4, [analysis/4_replication.qmd](analysis/4_replication.qmd)), with everything decided in Studies 1–3 applied unchanged, by rules written beforehand ([analysis/rules.md](analysis/rules.md))
 
-The paper ([paper/manuscript.qmd](paper/manuscript.qmd)) has the three studies, one per report; Study 4 is to come.
+The paper ([paper/manuscript.qmd](paper/manuscript.qmd)) has Studies 1–3, one per report; Study 4 is to come.
 
 ## Usage
 
@@ -36,6 +36,10 @@ quarto render analysis/2_location.qmd
 # 4. Time the complexity indices (on a local copy, downloaded with analysis/download_data.py), then analyse their structure
 python analysis/time_indices.py --bids data/ds005385 --n-recordings 2
 quarto render analysis/3_structure.qmd
+
+# 5. Replicate on PREDICT (after 3_structure.qmd, whose results it reads from paper/figures/structure.rds)
+python analysis/make_features.py --dataset ds005486 --session ses-00 ses-02
+quarto render analysis/4_replication.qmd
 ```
 
 For the full datasets, the feature extraction runs on the University of Sussex HPC (Artemis) as array jobs, through [analysis/server/hpc](analysis/server/hpc) (e.g., `bash analysis/server/hpc run --dataset ds005385`, or `bash analysis/server/hpc passes ...` to split the feature functions into parallel passes that share the cached clean epochs of each recording).

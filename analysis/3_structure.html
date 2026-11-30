@@ -2235,6 +2235,7 @@ vertical-align: -.125em;
   <li><a href="#higher-order" id="toc-higher-order" class="nav-link" data-scroll-target="#higher-order">Higher order</a></li>
   <li><a href="#reading" id="toc-reading" class="nav-link" data-scroll-target="#reading">Reading</a></li>
   </ul></li>
+  <li><a href="#recommended" id="toc-recommended" class="nav-link" data-scroll-target="#recommended">Recommended indices</a></li>
   <li><a href="#paper-figures" id="toc-paper-figures" class="nav-link" data-scroll-target="#paper-figures">Paper Figures</a>
   <ul class="collapse">
   <li><a href="#structure" id="toc-structure" class="nav-link" data-scroll-target="#structure">Structure</a></li>
@@ -6465,31 +6466,367 @@ Table 13: Higher-order dimension of the indices of each community of the main s
 <p>For the recommendations, this would argue for one index per family rather than per community, and for saying, for each, which spectral feature it mostly re-expresses.</p>
 </section>
 </section>
+<section id="recommended" class="level2">
+<h2 class="anchored" data-anchor-id="recommended">Recommended indices</h2>
+<p>The recommendations of the paper name a few indices that map this structure, so that a study can cover it with a handful of indices rather than one or all. They are chosen on this sample only, by rule 13 of <a href="rules.md"><code>rules.md</code></a>. The rule was added on 2026-11-30, after the replication on PREDICT (<a href="4_replication.html">fourth report</a>) was seen, which tests them by rule 14:</p>
+<ul>
+<li><strong>One per community (the full map).</strong> In each community, the items whose test–retest reliability (as in the <a href="#choosing">redundancy</a> step) is within 0.05 of the community’s most reliable item are eligible. Of those, the most central is chosen: the largest absolute network loading on its community. When other eligible items have a loading within 0.05 of it, the one with the fewest settings is chosen among them, then the one at least twice as fast as all the others (the embedding features, not timed, count as the slowest), and otherwise the most central.</li>
+<li><strong>One per family (the minimal set).</strong> Each family of the <a href="#interpretation">interpretation</a> (aperiodic, embedding diversity, alpha rhythmicity, increments and unpredictability), and temporal asymmetry, which is in none, takes the index of its communities that correlates most with the other items of the family (the largest mean squared Pearson correlation).</li>
+</ul>
+<div class="cell">
+<details open class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb38"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Rule 13 (rules.md): in each community, the eligible items (reliability within 0.05 of the community&#39;s best), and</span></span>
+<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a><span class="co"># the most central of them (the largest absolute loading on the community); among the eligible items within 0.05 of</span></span>
+<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a><span class="co"># that loading, the fewest settings, then the fastest (the embedding features, not timed, last)</span></span>
+<span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>item_key <span class="ot">&lt;-</span> \(x) { <span class="co"># The key of an item in index_settings and timing (the outputs of a function share its key)</span></span>
+<span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a>  n <span class="ot">&lt;-</span> <span class="fu">short_name</span>(<span class="fu">item_index</span>(x))</span>
+<span id="cb38-6"><a href="#cb38-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">if_else</span>(n <span class="sc">%in%</span> <span class="fu">names</span>(index_settings), n, <span class="fu">str_remove</span>(n, <span class="st">&quot;_.*&quot;</span>))</span>
+<span id="cb38-7"><a href="#cb38-7" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb38-8"><a href="#cb38-8" aria-hidden="true" tabindex="-1"></a>candidates <span class="ot">&lt;-</span> main_tree <span class="sc">|&gt;</span></span>
+<span id="cb38-9"><a href="#cb38-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">select</span>(index, community, loading) <span class="sc">|&gt;</span></span>
+<span id="cb38-10"><a href="#cb38-10" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(reliability, <span class="at">by =</span> <span class="st">&quot;index&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb38-11"><a href="#cb38-11" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">key =</span> <span class="fu">item_key</span>(index), <span class="at">n_settings =</span> <span class="fu">lengths</span>(index_settings[key]), <span class="at">centrality =</span> <span class="fu">abs</span>(loading)) <span class="sc">|&gt;</span></span>
+<span id="cb38-12"><a href="#cb38-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(<span class="fu">select</span>(timing, <span class="at">key =</span> index, <span class="at">Time =</span> time_ms), <span class="at">by =</span> <span class="st">&quot;key&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb38-13"><a href="#cb38-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">eligible =</span> Reliability <span class="sc">&gt;=</span> <span class="fu">max</span>(Reliability) <span class="sc">-</span> <span class="fl">0.05</span>, <span class="at">.by =</span> community) <span class="sc">|&gt;</span></span>
+<span id="cb38-14"><a href="#cb38-14" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">central =</span> eligible <span class="sc">&amp;</span> centrality <span class="sc">&gt;=</span> <span class="fu">max</span>(centrality[eligible]) <span class="sc">-</span> <span class="fl">0.05</span>, <span class="at">.by =</span> community)</span>
+<span id="cb38-15"><a href="#cb38-15" aria-hidden="true" tabindex="-1"></a><span class="co"># Among the eligible items within 0.05 of the largest loading: the fewest settings, then the one at least twice as fast</span></span>
+<span id="cb38-16"><a href="#cb38-16" aria-hidden="true" tabindex="-1"></a><span class="co"># as all the others (the embedding features, not timed, count as the slowest), otherwise the most central</span></span>
+<span id="cb38-17"><a href="#cb38-17" aria-hidden="true" tabindex="-1"></a>pick <span class="ot">&lt;-</span> <span class="cf">function</span>(d) {</span>
+<span id="cb38-18"><a href="#cb38-18" aria-hidden="true" tabindex="-1"></a>  d <span class="ot">&lt;-</span> <span class="fu">filter</span>(d, central)</span>
+<span id="cb38-19"><a href="#cb38-19" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">nrow</span>(d) <span class="sc">==</span> <span class="dv">1</span>) <span class="fu">return</span>(<span class="fu">mutate</span>(d, <span class="at">Rule =</span> <span class="st">&quot;centrality&quot;</span>))</span>
+<span id="cb38-20"><a href="#cb38-20" aria-hidden="true" tabindex="-1"></a>  d <span class="ot">&lt;-</span> <span class="fu">filter</span>(d, n_settings <span class="sc">==</span> <span class="fu">min</span>(n_settings))</span>
+<span id="cb38-21"><a href="#cb38-21" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">nrow</span>(d) <span class="sc">==</span> <span class="dv">1</span>) <span class="fu">return</span>(<span class="fu">mutate</span>(d, <span class="at">Rule =</span> <span class="st">&quot;settings&quot;</span>))</span>
+<span id="cb38-22"><a href="#cb38-22" aria-hidden="true" tabindex="-1"></a>  time <span class="ot">&lt;-</span> <span class="fu">coalesce</span>(d<span class="sc">$</span>Time, <span class="cn">Inf</span>)</span>
+<span id="cb38-23"><a href="#cb38-23" aria-hidden="true" tabindex="-1"></a>  fastest <span class="ot">&lt;-</span> <span class="fu">which.min</span>(time)</span>
+<span id="cb38-24"><a href="#cb38-24" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span> (<span class="fu">is.finite</span>(time[fastest]) <span class="sc">&amp;&amp;</span> <span class="fu">all</span>(time[<span class="sc">-</span>fastest] <span class="sc">&gt;=</span> <span class="dv">2</span> <span class="sc">*</span> time[fastest])) <span class="fu">return</span>(<span class="fu">mutate</span>(d[fastest, ], <span class="at">Rule =</span> <span class="st">&quot;time&quot;</span>))</span>
+<span id="cb38-25"><a href="#cb38-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="fu">slice_max</span>(d, centrality, <span class="at">n =</span> <span class="dv">1</span>, <span class="at">with_ties =</span> <span class="cn">FALSE</span>), <span class="at">Rule =</span> <span class="st">&quot;centrality&quot;</span>)</span>
+<span id="cb38-26"><a href="#cb38-26" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb38-27"><a href="#cb38-27" aria-hidden="true" tabindex="-1"></a>recommended <span class="ot">&lt;-</span> candidates <span class="sc">|&gt;</span></span>
+<span id="cb38-28"><a href="#cb38-28" aria-hidden="true" tabindex="-1"></a>  <span class="fu">nest</span>(<span class="at">.by =</span> community, <span class="at">.key =</span> <span class="st">&quot;d&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb38-29"><a href="#cb38-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">d =</span> <span class="fu">map</span>(d, pick)) <span class="sc">|&gt;</span></span>
+<span id="cb38-30"><a href="#cb38-30" aria-hidden="true" tabindex="-1"></a>  <span class="fu">unnest</span>(d) <span class="sc">|&gt;</span></span>
+<span id="cb38-31"><a href="#cb38-31" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(<span class="fu">select</span>(interpretation, dimension, community, Label, Family), <span class="at">by =</span> <span class="st">&quot;community&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb38-32"><a href="#cb38-32" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">match</span>(community, main_communities<span class="sc">$</span>community))</span>
+<span id="cb38-33"><a href="#cb38-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb38-34"><a href="#cb38-34" aria-hidden="true" tabindex="-1"></a><span class="co"># The minimal set: in each family, the index chosen for one of its communities that correlates most with the other</span></span>
+<span id="cb38-35"><a href="#cb38-35" aria-hidden="true" tabindex="-1"></a><span class="co"># items of the family (mean squared correlation, Pearson, across participants)</span></span>
+<span id="cb38-36"><a href="#cb38-36" aria-hidden="true" tabindex="-1"></a>r_main <span class="ot">&lt;-</span> <span class="fu">cor</span>(x_main, <span class="at">use =</span> <span class="st">&quot;pairwise.complete.obs&quot;</span>)</span>
+<span id="cb38-37"><a href="#cb38-37" aria-hidden="true" tabindex="-1"></a>family_of_item <span class="ot">&lt;-</span> <span class="fu">with</span>(<span class="fu">left_join</span>(main_tree, <span class="fu">select</span>(interpretation, community, Family), <span class="at">by =</span> <span class="st">&quot;community&quot;</span>), <span class="fu">set_names</span>(Family, index))</span>
+<span id="cb38-38"><a href="#cb38-38" aria-hidden="true" tabindex="-1"></a>recommended <span class="ot">&lt;-</span> recommended <span class="sc">|&gt;</span></span>
+<span id="cb38-39"><a href="#cb38-39" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(</span>
+<span id="cb38-40"><a href="#cb38-40" aria-hidden="true" tabindex="-1"></a>    <span class="at">family_fit =</span> <span class="fu">map2_dbl</span>(index, Family, \(i, f) <span class="fu">mean</span>(r_main[i, <span class="fu">setdiff</span>(<span class="fu">names</span>(family_of_item)[family_of_item <span class="sc">==</span> f], i)]<span class="sc">^</span><span class="dv">2</span>)),</span>
+<span id="cb38-41"><a href="#cb38-41" aria-hidden="true" tabindex="-1"></a>    <span class="at">family_fit =</span> <span class="fu">if_else</span>(<span class="fu">is.nan</span>(family_fit), <span class="cn">NA_real_</span>, family_fit), <span class="co"># A family of one item</span></span>
+<span id="cb38-42"><a href="#cb38-42" aria-hidden="true" tabindex="-1"></a>    <span class="at">minimal =</span> family_fit <span class="sc">==</span> <span class="fu">max</span>(family_fit, <span class="at">na.rm =</span> <span class="cn">TRUE</span>) <span class="sc">|</span> <span class="fu">n</span>() <span class="sc">==</span> <span class="dv">1</span>,</span>
+<span id="cb38-43"><a href="#cb38-43" aria-hidden="true" tabindex="-1"></a>    <span class="at">.by =</span> Family</span>
+<span id="cb38-44"><a href="#cb38-44" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
+<span id="cb38-45"><a href="#cb38-45" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">minimal =</span> <span class="fu">coalesce</span>(minimal, <span class="cn">FALSE</span>))</span>
+<span id="cb38-46"><a href="#cb38-46" aria-hidden="true" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">sum</span>(recommended<span class="sc">$</span>minimal) <span class="sc">==</span> <span class="fu">n_distinct</span>(recommended<span class="sc">$</span>Family))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+</div>
+<div class="cell">
+<details open class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb39"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a>recommended <span class="sc">|&gt;</span></span>
+<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">transmute</span>(</span>
+<span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a>    <span class="at">Dimension =</span> <span class="fu">paste0</span>(<span class="st">&quot;H&quot;</span>, dimension), <span class="at">Community =</span> community, Label, Family,</span>
+<span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">Index =</span> <span class="fu">if_else</span>(minimal, <span class="fu">paste0</span>(<span class="st">&quot;**&quot;</span>, <span class="fu">short_name</span>(index), <span class="st">&quot;**&quot;</span>), <span class="fu">short_name</span>(index)),</span>
+<span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">Loading =</span> loading, Reliability, <span class="at">Settings =</span> n_settings, Time, Rule, <span class="st">`</span><span class="at">Family fit</span><span class="st">`</span> <span class="ot">=</span> family_fit</span>
+<span id="cb39-6"><a href="#cb39-6" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">|&gt;</span></span>
+<span id="cb39-7"><a href="#cb39-7" aria-hidden="true" tabindex="-1"></a>  knitr<span class="sc">::</span><span class="fu">kable</span>(<span class="at">digits =</span> <span class="dv">2</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div id="tbl-recommended" class="cell quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-recommended-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table 14: Recommended indices: the index chosen in each community (the full map), and in bold the one chosen in each family (the minimal set). Loading: on its community. Reliability: test–retest (Spearman, mean across conditions and references). Settings: number of settings other than the window length. Time: median per 8-s window (ms; not measured for the embedding features). Rule: what decided between the eligible items (centrality: the largest loading, when no other rule decided; settings: the fewest settings; time: at least twice as fast). Family fit: mean squared correlation with the other items of its family.
+</figcaption>
+<div aria-describedby="tbl-recommended-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div class="cell-output-display">
+<table class="cell caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 6%">
+<col style="width: 6%">
+<col style="width: 24%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 5%">
+<col style="width: 7%">
+<col style="width: 5%">
+<col style="width: 4%">
+<col style="width: 7%">
+<col style="width: 7%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Dimension</th>
+<th style="text-align: left;">Community</th>
+<th style="text-align: left;">Label</th>
+<th style="text-align: left;">Family</th>
+<th style="text-align: left;">Index</th>
+<th style="text-align: right;">Loading</th>
+<th style="text-align: right;">Reliability</th>
+<th style="text-align: right;">Settings</th>
+<th style="text-align: right;">Time</th>
+<th style="text-align: left;">Rule</th>
+<th style="text-align: right;">Family fit</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">H1</td>
+<td style="text-align: left;">1</td>
+<td style="text-align: left;">Increment patterns</td>
+<td style="text-align: left;">Increments</td>
+<td style="text-align: left;">PhasEn</td>
+<td style="text-align: right;">0.63</td>
+<td style="text-align: right;">0.92</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0.44</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.10</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H1</td>
+<td style="text-align: left;">5</td>
+<td style="text-align: left;">Frontal ordinal entropy</td>
+<td style="text-align: left;">Embedding diversity</td>
+<td style="text-align: left;">WPEn_Frontal</td>
+<td style="text-align: right;">0.58</td>
+<td style="text-align: right;">0.84</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1.60</td>
+<td style="text-align: left;">time</td>
+<td style="text-align: right;">0.52</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H1</td>
+<td style="text-align: left;">9</td>
+<td style="text-align: left;">Pattern diversity</td>
+<td style="text-align: left;">Embedding diversity</td>
+<td style="text-align: left;"><strong>FI</strong></td>
+<td style="text-align: right;">-0.58</td>
+<td style="text-align: right;">0.75</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0.16</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.73</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H1</td>
+<td style="text-align: left;">17</td>
+<td style="text-align: left;">Unfolding</td>
+<td style="text-align: left;">Embedding diversity</td>
+<td style="text-align: left;">FNN_Floor</td>
+<td style="text-align: right;">0.50</td>
+<td style="text-align: right;">0.75</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;"></td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.66</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H2</td>
+<td style="text-align: left;">2</td>
+<td style="text-align: left;">Extrema density</td>
+<td style="text-align: left;">Increments</td>
+<td style="text-align: left;"><strong>AttEn</strong></td>
+<td style="text-align: right;">-0.54</td>
+<td style="text-align: right;">0.81</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.14</td>
+<td style="text-align: left;">settings</td>
+<td style="text-align: right;">0.39</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H2</td>
+<td style="text-align: left;">6</td>
+<td style="text-align: left;">Posterior ordinal entropy</td>
+<td style="text-align: left;">Alpha rhythmicity</td>
+<td style="text-align: left;">PermEn_Posterior</td>
+<td style="text-align: right;">0.60</td>
+<td style="text-align: right;">0.85</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1.75</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.56</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H2</td>
+<td style="text-align: left;">7</td>
+<td style="text-align: left;">Alpha–delta balance</td>
+<td style="text-align: left;">Alpha rhythmicity</td>
+<td style="text-align: left;">BubbEn</td>
+<td style="text-align: right;">0.43</td>
+<td style="text-align: right;">0.85</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0.36</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.52</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H2</td>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">Posterior increments</td>
+<td style="text-align: left;">Increments</td>
+<td style="text-align: left;">IncrEn_Posterior</td>
+<td style="text-align: right;">0.54</td>
+<td style="text-align: right;">0.76</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">1.78</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.34</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H2</td>
+<td style="text-align: left;">12</td>
+<td style="text-align: left;">Posterior conditional ordinal entropy</td>
+<td style="text-align: left;">Alpha rhythmicity</td>
+<td style="text-align: left;"><strong>CPEn_Posterior</strong></td>
+<td style="text-align: right;">0.56</td>
+<td style="text-align: right;">0.81</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">3.25</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.58</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H2</td>
+<td style="text-align: left;">16</td>
+<td style="text-align: left;">Temporal asymmetry</td>
+<td style="text-align: left;">Temporal asymmetry</td>
+<td style="text-align: left;"><strong>UDB_Posterior</strong></td>
+<td style="text-align: right;">-0.36</td>
+<td style="text-align: right;">0.62</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.12</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.04</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">3</td>
+<td style="text-align: left;">Roughness</td>
+<td style="text-align: left;">Aperiodic</td>
+<td style="text-align: left;"><strong>LL</strong></td>
+<td style="text-align: right;">0.51</td>
+<td style="text-align: right;">0.78</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.03</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.82</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">4</td>
+<td style="text-align: left;">Unpredictability</td>
+<td style="text-align: left;">Unpredictability</td>
+<td style="text-align: left;"><strong>SampEn</strong></td>
+<td style="text-align: right;">0.56</td>
+<td style="text-align: right;">0.74</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">31.60</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.62</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">10</td>
+<td style="text-align: left;">Normality</td>
+<td style="text-align: left;">Unpredictability</td>
+<td style="text-align: left;">DiffEn</td>
+<td style="text-align: right;">0.41</td>
+<td style="text-align: right;">0.72</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.41</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.48</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">11</td>
+<td style="text-align: left;">Slowness</td>
+<td style="text-align: left;">Aperiodic</td>
+<td style="text-align: left;">Hjorth</td>
+<td style="text-align: right;">0.48</td>
+<td style="text-align: right;">0.78</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.07</td>
+<td style="text-align: left;">settings</td>
+<td style="text-align: right;">0.56</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">13</td>
+<td style="text-align: left;">Persistence</td>
+<td style="text-align: left;">Aperiodic</td>
+<td style="text-align: left;">Hurst</td>
+<td style="text-align: right;">0.47</td>
+<td style="text-align: right;">0.83</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.68</td>
+<td style="text-align: left;">settings</td>
+<td style="text-align: right;">0.73</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">14</td>
+<td style="text-align: left;">Recurrence times</td>
+<td style="text-align: left;">Aperiodic</td>
+<td style="text-align: left;">RQAE_WEn</td>
+<td style="text-align: right;">0.58</td>
+<td style="text-align: right;">0.78</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">124.67</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.62</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">H3</td>
+<td style="text-align: left;">15</td>
+<td style="text-align: left;">Recurrence duration</td>
+<td style="text-align: left;">Aperiodic</td>
+<td style="text-align: left;">RQAE_TrappingTime</td>
+<td style="text-align: right;">0.43</td>
+<td style="text-align: right;">0.80</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">124.67</td>
+<td style="text-align: left;">centrality</td>
+<td style="text-align: right;">0.77</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</figure>
+</div>
+</div>
+<p>The full map has 17 indices, one per community, and the minimal set 6, one per family: FI (embedding diversity), AttEn (increments), CPEn_Posterior (alpha rhythmicity), UDB_Posterior (temporal asymmetry), LL (aperiodic) and SampEn (unpredictability). Whether they cover, and represent, the structure of an independent dataset is tested on PREDICT (<a href="4_replication.html#recommended">fourth report</a>).</p>
+</section>
 <section id="paper-figures" class="level2">
 <h2 class="anchored" data-anchor-id="paper-figures">Paper Figures</h2>
 <p>The figures of the paper that come from this report are made and saved here, in <code>paper/figures/</code> (PDF and PNG), since the paper cannot compute them when it is rendered (the bootstraps take about an hour). They have no legends: the caption explains them in the paper. The numbers of the paper’s Study 3 are saved with them (<a href="#paper-results">Results</a>), so that the paper states the values of this report.</p>
 <div class="cell">
 <details open class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb38"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Saves a figure of the paper, as a vector (PDF) and as an image (PNG)</span></span>
-<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a>save_figure <span class="ot">&lt;-</span> <span class="cf">function</span>(plot, name, width, height) {</span>
-<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">dir.create</span>(<span class="st">&quot;../paper/figures&quot;</span>, <span class="at">showWarnings =</span> <span class="cn">FALSE</span>)</span>
-<span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggsave</span>(<span class="fu">file.path</span>(<span class="st">&quot;../paper/figures&quot;</span>, <span class="fu">paste0</span>(name, <span class="st">&quot;.pdf&quot;</span>)), plot, <span class="at">width =</span> width, <span class="at">height =</span> height, <span class="at">device =</span> cairo_pdf)</span>
-<span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggsave</span>(<span class="fu">file.path</span>(<span class="st">&quot;../paper/figures&quot;</span>, <span class="fu">paste0</span>(name, <span class="st">&quot;.png&quot;</span>)), plot, <span class="at">width =</span> width, <span class="at">height =</span> height, <span class="at">dpi =</span> <span class="dv">300</span>, <span class="at">bg =</span> <span class="st">&quot;white&quot;</span>)</span>
-<span id="cb38-6"><a href="#cb38-6" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb38-7"><a href="#cb38-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb38-8"><a href="#cb38-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Names of the indices in the figures of the paper: no underscores, the outputs of a function in words (but</span></span>
-<span id="cb38-9"><a href="#cb38-9" aria-hidden="true" tabindex="-1"></a><span class="co"># the symbols of RQA: L, W, WEn, VMax, DiagRec) and the region in brackets</span></span>
-<span id="cb38-10"><a href="#cb38-10" aria-hidden="true" tabindex="-1"></a>nice_name <span class="ot">&lt;-</span> <span class="cf">function</span>(x) {</span>
-<span id="cb38-11"><a href="#cb38-11" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">short_name</span>(x)</span>
-<span id="cb38-12"><a href="#cb38-12" aria-hidden="true" tabindex="-1"></a>  region <span class="ot">&lt;-</span> <span class="fu">str_to_lower</span>(<span class="fu">str_extract</span>(x, <span class="st">&quot;(?&lt;=_)(Frontal|Posterior)$&quot;</span>))</span>
-<span id="cb38-13"><a href="#cb38-13" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">str_remove</span>(x, <span class="st">&quot;_(Frontal|Posterior)$&quot;</span>) <span class="sc">|&gt;</span></span>
-<span id="cb38-14"><a href="#cb38-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_replace</span>(<span class="st">&quot;^RQAE_&quot;</span>, <span class="st">&quot;RQA_&quot;</span>) <span class="sc">|&gt;</span> <span class="co"># One distance only</span></span>
-<span id="cb38-15"><a href="#cb38-15" aria-hidden="true" tabindex="-1"></a>    <span class="fu">recode</span>(<span class="at">Hjorth =</span> <span class="st">&quot;Hjorth complexity&quot;</span>, <span class="at">HjorthMobility =</span> <span class="st">&quot;Hjorth mobility&quot;</span>, <span class="at">ApEnMax =</span> <span class="st">&quot;Maximal ApEn&quot;</span>, <span class="at">RQA_TrappingTime =</span> <span class="st">&quot;RQA trapping time&quot;</span>)</span>
-<span id="cb38-16"><a href="#cb38-16" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">sub</span>(<span class="st">&quot;_([A-Z][a-z]+)$&quot;</span>, <span class="st">&quot; </span><span class="sc">\\</span><span class="st">L</span><span class="sc">\\</span><span class="st">1&quot;</span>, x, <span class="at">perl =</span> <span class="cn">TRUE</span>) <span class="sc">|&gt;</span> <span class="co"># &quot;MFDFA_Peak&quot;: &quot;MFDFA peak&quot;</span></span>
-<span id="cb38-17"><a href="#cb38-17" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_replace_all</span>(<span class="st">&quot;_&quot;</span>, <span class="st">&quot; &quot;</span>)</span>
-<span id="cb38-18"><a href="#cb38-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">if_else</span>(<span class="fu">is.na</span>(region), x, <span class="fu">paste0</span>(x, <span class="st">&quot; (&quot;</span>, region, <span class="st">&quot;)&quot;</span>))</span>
-<span id="cb38-19"><a href="#cb38-19" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb40"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb40-1"><a href="#cb40-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Saves a figure of the paper, as a vector (PDF) and as an image (PNG)</span></span>
+<span id="cb40-2"><a href="#cb40-2" aria-hidden="true" tabindex="-1"></a>save_figure <span class="ot">&lt;-</span> <span class="cf">function</span>(plot, name, width, height) {</span>
+<span id="cb40-3"><a href="#cb40-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">dir.create</span>(<span class="st">&quot;../paper/figures&quot;</span>, <span class="at">showWarnings =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb40-4"><a href="#cb40-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggsave</span>(<span class="fu">file.path</span>(<span class="st">&quot;../paper/figures&quot;</span>, <span class="fu">paste0</span>(name, <span class="st">&quot;.pdf&quot;</span>)), plot, <span class="at">width =</span> width, <span class="at">height =</span> height, <span class="at">device =</span> cairo_pdf)</span>
+<span id="cb40-5"><a href="#cb40-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">ggsave</span>(<span class="fu">file.path</span>(<span class="st">&quot;../paper/figures&quot;</span>, <span class="fu">paste0</span>(name, <span class="st">&quot;.png&quot;</span>)), plot, <span class="at">width =</span> width, <span class="at">height =</span> height, <span class="at">dpi =</span> <span class="dv">300</span>, <span class="at">bg =</span> <span class="st">&quot;white&quot;</span>)</span>
+<span id="cb40-6"><a href="#cb40-6" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb40-7"><a href="#cb40-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb40-8"><a href="#cb40-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Names of the indices in the figures of the paper: no underscores, the outputs of a function in words (but</span></span>
+<span id="cb40-9"><a href="#cb40-9" aria-hidden="true" tabindex="-1"></a><span class="co"># the symbols of RQA: L, W, WEn, VMax, DiagRec) and the region in brackets</span></span>
+<span id="cb40-10"><a href="#cb40-10" aria-hidden="true" tabindex="-1"></a>nice_name <span class="ot">&lt;-</span> <span class="cf">function</span>(x) {</span>
+<span id="cb40-11"><a href="#cb40-11" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">short_name</span>(x)</span>
+<span id="cb40-12"><a href="#cb40-12" aria-hidden="true" tabindex="-1"></a>  region <span class="ot">&lt;-</span> <span class="fu">str_to_lower</span>(<span class="fu">str_extract</span>(x, <span class="st">&quot;(?&lt;=_)(Frontal|Posterior)$&quot;</span>))</span>
+<span id="cb40-13"><a href="#cb40-13" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">str_remove</span>(x, <span class="st">&quot;_(Frontal|Posterior)$&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb40-14"><a href="#cb40-14" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_replace</span>(<span class="st">&quot;^RQAE_&quot;</span>, <span class="st">&quot;RQA_&quot;</span>) <span class="sc">|&gt;</span> <span class="co"># One distance only</span></span>
+<span id="cb40-15"><a href="#cb40-15" aria-hidden="true" tabindex="-1"></a>    <span class="fu">recode</span>(<span class="at">Hjorth =</span> <span class="st">&quot;Hjorth complexity&quot;</span>, <span class="at">HjorthMobility =</span> <span class="st">&quot;Hjorth mobility&quot;</span>, <span class="at">ApEnMax =</span> <span class="st">&quot;Maximal ApEn&quot;</span>, <span class="at">RQA_TrappingTime =</span> <span class="st">&quot;RQA trapping time&quot;</span>)</span>
+<span id="cb40-16"><a href="#cb40-16" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">sub</span>(<span class="st">&quot;_([A-Z][a-z]+)$&quot;</span>, <span class="st">&quot; </span><span class="sc">\\</span><span class="st">L</span><span class="sc">\\</span><span class="st">1&quot;</span>, x, <span class="at">perl =</span> <span class="cn">TRUE</span>) <span class="sc">|&gt;</span> <span class="co"># &quot;MFDFA_Peak&quot;: &quot;MFDFA peak&quot;</span></span>
+<span id="cb40-17"><a href="#cb40-17" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_replace_all</span>(<span class="st">&quot;_&quot;</span>, <span class="st">&quot; &quot;</span>)</span>
+<span id="cb40-18"><a href="#cb40-18" aria-hidden="true" tabindex="-1"></a>  <span class="fu">if_else</span>(<span class="fu">is.na</span>(region), x, <span class="fu">paste0</span>(x, <span class="st">&quot; (&quot;</span>, region, <span class="st">&quot;)&quot;</span>))</span>
+<span id="cb40-19"><a href="#cb40-19" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 </div>
 <section id="structure" class="level3">
@@ -6498,74 +6835,74 @@ Table 13: Higher-order dimension of the indices of each community of the main s
 <div class="cell">
 <details open class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb39"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a><span class="co"># The tree of fig-ega (its nodes, edges, and links between the higher-order dimensions), with the absolute</span></span>
-<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a><span class="co"># loading of each node on its group (of an index on its community, of a community on its dimension), by which</span></span>
-<span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a><span class="co"># the indices are ordered in their community (the leaves change places, the other nodes and the links do not)</span></span>
-<span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a>by_centrality <span class="ot">&lt;-</span> <span class="fu">arrange</span>(main_tree, <span class="fu">match</span>(community, main_communities<span class="sc">$</span>community), <span class="fu">desc</span>(<span class="fu">abs</span>(loading)))<span class="sc">$</span>index</span>
-<span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a>paper_nodes <span class="ot">&lt;-</span> nodes <span class="sc">|&gt;</span></span>
-<span id="cb39-6"><a href="#cb39-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">coalesce</span>(<span class="fu">match</span>(name, by_centrality), <span class="dv">0</span>L)) <span class="sc">|&gt;</span> <span class="co"># The other nodes first, in their order</span></span>
-<span id="cb39-7"><a href="#cb39-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(<span class="fu">select</span>(main_tree, <span class="at">name =</span> index, <span class="at">index_loading =</span> loading), <span class="at">by =</span> <span class="st">&quot;name&quot;</span>) <span class="sc">|&gt;</span></span>
-<span id="cb39-8"><a href="#cb39-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(<span class="fu">transmute</span>(main_communities, <span class="at">name =</span> <span class="fu">paste0</span>(<span class="st">&quot;C&quot;</span>, community), <span class="at">community_loading =</span> loading), <span class="at">by =</span> <span class="st">&quot;name&quot;</span>) <span class="sc">|&gt;</span></span>
-<span id="cb39-9"><a href="#cb39-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">centrality =</span> <span class="fu">abs</span>(<span class="fu">coalesce</span>(index_loading, community_loading)), <span class="at">label =</span> <span class="fu">if_else</span>(level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>, <span class="fu">nice_name</span>(name), label))</span>
-<span id="cb39-10"><a href="#cb39-10" aria-hidden="true" tabindex="-1"></a>paper_edges <span class="ot">&lt;-</span> <span class="fu">arrange</span>(edges, <span class="fu">match</span>(to, by_centrality))</span>
-<span id="cb39-11"><a href="#cb39-11" aria-hidden="true" tabindex="-1"></a>paper_layout <span class="ot">&lt;-</span> <span class="fu">create_layout</span>(tidygraph<span class="sc">::</span><span class="fu">tbl_graph</span>(paper_nodes, paper_edges, <span class="at">node_key =</span> <span class="st">&quot;name&quot;</span>), <span class="at">layout =</span> <span class="st">&quot;dendrogram&quot;</span>, <span class="at">circular =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb39-12"><a href="#cb39-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Sizes of the nodes of a level, for loadings of 0 to 1</span></span>
-<span id="cb39-13"><a href="#cb39-13" aria-hidden="true" tabindex="-1"></a>node_size <span class="ot">&lt;-</span> \(level, range) scales<span class="sc">::</span><span class="fu">rescale</span>(paper_layout<span class="sc">$</span>centrality[paper_layout<span class="sc">$</span>level <span class="sc">==</span> level], <span class="at">to =</span> range, <span class="at">from =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span>))</span>
-<span id="cb39-14"><a href="#cb39-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb39-15"><a href="#cb39-15" aria-hidden="true" tabindex="-1"></a>paper_tree <span class="ot">&lt;-</span> <span class="fu">ggraph</span>(paper_layout) <span class="sc">+</span></span>
-<span id="cb39-16"><a href="#cb39-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_path</span>(</span>
-<span id="cb39-17"><a href="#cb39-17" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(x, y, <span class="at">group =</span> link, <span class="at">linewidth =</span> <span class="fl">0.2</span> <span class="sc">+</span> <span class="fl">2.8</span> <span class="sc">*</span> <span class="fu">abs</span>(r), <span class="at">colour =</span> <span class="fu">if_else</span>(r <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="st">&quot;Negative&quot;</span>, <span class="st">&quot;Positive&quot;</span>)),</span>
-<span id="cb39-18"><a href="#cb39-18" aria-hidden="true" tabindex="-1"></a>    <span class="at">data =</span> links, <span class="at">lineend =</span> <span class="st">&quot;round&quot;</span>, <span class="at">inherit.aes =</span> <span class="cn">FALSE</span></span>
-<span id="cb39-19"><a href="#cb39-19" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb39-20"><a href="#cb39-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_label</span>(</span>
-<span id="cb39-21"><a href="#cb39-21" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(x, y, <span class="at">label =</span> <span class="fu">sub</span>(<span class="st">&quot;^(-?)0</span><span class="sc">\\</span><span class="st">.&quot;</span>, <span class="st">&quot;</span><span class="sc">\\</span><span class="st">1.&quot;</span>, <span class="fu">sprintf</span>(<span class="st">&quot;%.2f&quot;</span>, r))), <span class="at">data =</span> link_labels,</span>
-<span id="cb39-22"><a href="#cb39-22" aria-hidden="true" tabindex="-1"></a>    <span class="at">size =</span> <span class="fl">2.8</span>, <span class="at">colour =</span> <span class="st">&quot;grey25&quot;</span>, <span class="at">fill =</span> <span class="st">&quot;white&quot;</span>, <span class="at">border.colour =</span> <span class="cn">NA</span>, <span class="at">label.padding =</span> <span class="fu">unit</span>(<span class="fl">0.1</span>, <span class="st">&quot;lines&quot;</span>), <span class="at">inherit.aes =</span> <span class="cn">FALSE</span></span>
-<span id="cb39-23"><a href="#cb39-23" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb39-24"><a href="#cb39-24" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_linewidth_identity</span>() <span class="sc">+</span></span>
-<span id="cb39-25"><a href="#cb39-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_colour_manual</span>(<span class="at">values =</span> sign_colors) <span class="sc">+</span></span>
-<span id="cb39-26"><a href="#cb39-26" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_edge_diagonal</span>(<span class="fu">aes</span>(<span class="at">filter =</span> <span class="sc">!</span><span class="fu">is.na</span>(loading), <span class="at">edge_width =</span> <span class="fu">abs</span>(loading), <span class="at">edge_colour =</span> <span class="fu">if_else</span>(loading <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="st">&quot;Negative&quot;</span>, <span class="st">&quot;Positive&quot;</span>))) <span class="sc">+</span></span>
-<span id="cb39-27"><a href="#cb39-27" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Leaves: white underneath, so that the branch does not show through the transparent ones</span></span>
-<span id="cb39-28"><a href="#cb39-28" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>), <span class="at">size =</span> <span class="fu">node_size</span>(<span class="st">&quot;index&quot;</span>, <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">8</span>)), <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>) <span class="sc">+</span></span>
-<span id="cb39-29"><a href="#cb39-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(</span>
-<span id="cb39-30"><a href="#cb39-30" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>, <span class="at">fill =</span> dimension, <span class="at">alpha =</span> stability),</span>
-<span id="cb39-31"><a href="#cb39-31" aria-hidden="true" tabindex="-1"></a>    <span class="at">size =</span> <span class="fu">node_size</span>(<span class="st">&quot;index&quot;</span>, <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">8</span>)), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">stroke =</span> <span class="fl">0.3</span></span>
-<span id="cb39-32"><a href="#cb39-32" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
-<span id="cb39-33"><a href="#cb39-33" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Numbered nodes: no smaller than their number</span></span>
-<span id="cb39-34"><a href="#cb39-34" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;lower&quot;</span>, <span class="at">fill =</span> dimension), <span class="at">size =</span> <span class="fu">node_size</span>(<span class="st">&quot;lower&quot;</span>, <span class="fu">c</span>(<span class="fl">6.5</span>, <span class="dv">13</span>)), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>) <span class="sc">+</span></span>
-<span id="cb39-35"><a href="#cb39-35" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;higher&quot;</span>, <span class="at">fill =</span> dimension), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">size =</span> <span class="dv">12</span>) <span class="sc">+</span></span>
-<span id="cb39-36"><a href="#cb39-36" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_text</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">%in%</span> <span class="fu">c</span>(<span class="st">&quot;lower&quot;</span>, <span class="st">&quot;higher&quot;</span>), <span class="at">label =</span> label), <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">fontface =</span> <span class="st">&quot;bold&quot;</span>, <span class="at">size =</span> <span class="fl">3.5</span>) <span class="sc">+</span></span>
-<span id="cb39-37"><a href="#cb39-37" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_text</span>(<span class="fu">aes</span>(</span>
-<span id="cb39-38"><a href="#cb39-38" aria-hidden="true" tabindex="-1"></a>    <span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>, <span class="at">label =</span> label, <span class="at">x =</span> <span class="fl">1.075</span> <span class="sc">*</span> x, <span class="at">y =</span> <span class="fl">1.075</span> <span class="sc">*</span> y,</span>
-<span id="cb39-39"><a href="#cb39-39" aria-hidden="true" tabindex="-1"></a>    <span class="at">angle =</span> <span class="fu">atan2</span>(y, x) <span class="sc">*</span> <span class="dv">180</span> <span class="sc">/</span> pi <span class="sc">+</span> <span class="fu">if_else</span>(x <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="dv">180</span>, <span class="dv">0</span>), <span class="at">hjust =</span> <span class="fu">if_else</span>(x <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">0</span>)</span>
-<span id="cb39-40"><a href="#cb39-40" aria-hidden="true" tabindex="-1"></a>  ), <span class="at">size =</span> <span class="fl">3.2</span>) <span class="sc">+</span></span>
-<span id="cb39-41"><a href="#cb39-41" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_edge_colour_manual</span>(<span class="at">values =</span> sign_colors) <span class="sc">+</span></span>
-<span id="cb39-42"><a href="#cb39-42" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_edge_width_continuous</span>(<span class="at">range =</span> <span class="fu">c</span>(<span class="fl">0.2</span>, <span class="dv">3</span>), <span class="at">limits =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span>)) <span class="sc">+</span></span>
-<span id="cb39-43"><a href="#cb39-43" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_fill_manual</span>(<span class="at">values =</span> dimension_colors) <span class="sc">+</span></span>
-<span id="cb39-44"><a href="#cb39-44" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_alpha_continuous</span>(<span class="at">range =</span> <span class="fu">c</span>(<span class="fl">0.1</span>, <span class="dv">1</span>), <span class="at">limits =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span>)) <span class="sc">+</span></span>
-<span id="cb39-45"><a href="#cb39-45" aria-hidden="true" tabindex="-1"></a>  <span class="fu">coord_fixed</span>(<span class="at">xlim =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="fl">1.5</span>, <span class="fl">1.5</span>), <span class="at">ylim =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="fl">1.4</span>, <span class="fl">1.45</span>), <span class="at">clip =</span> <span class="st">&quot;off&quot;</span>) <span class="sc">+</span> <span class="co"># Room for the labels</span></span>
-<span id="cb39-46"><a href="#cb39-46" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_void</span>() <span class="sc">+</span></span>
-<span id="cb39-47"><a href="#cb39-47" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme</span>(<span class="at">legend.position =</span> <span class="st">&quot;none&quot;</span>)</span>
-<span id="cb39-48"><a href="#cb39-48" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb39-49"><a href="#cb39-49" aria-hidden="true" tabindex="-1"></a><span class="co"># Labels of the numbered nodes: one column per higher-order dimension, its communities below it</span></span>
-<span id="cb39-50"><a href="#cb39-50" aria-hidden="true" tabindex="-1"></a>node_labels <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(</span>
-<span id="cb39-51"><a href="#cb39-51" aria-hidden="true" tabindex="-1"></a>  <span class="fu">transmute</span>(higher_table, dimension, <span class="at">row =</span> <span class="dv">0</span>, <span class="at">key =</span> <span class="fu">paste0</span>(<span class="st">&quot;H&quot;</span>, dimension), <span class="at">label =</span> Label),</span>
-<span id="cb39-52"><a href="#cb39-52" aria-hidden="true" tabindex="-1"></a>  <span class="fu">transmute</span>(<span class="fu">mutate</span>(interpretation, <span class="at">row =</span> <span class="fu">row_number</span>(), <span class="at">.by =</span> dimension), dimension, row, <span class="at">key =</span> community, <span class="at">label =</span> Label)</span>
-<span id="cb39-53"><a href="#cb39-53" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
-<span id="cb39-54"><a href="#cb39-54" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">column =</span> <span class="fu">match</span>(dimension, <span class="fu">unique</span>(main_communities<span class="sc">$</span>dimension)))</span>
-<span id="cb39-55"><a href="#cb39-55" aria-hidden="true" tabindex="-1"></a>paper_legend <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(node_labels, <span class="fu">aes</span>(column, row)) <span class="sc">+</span></span>
-<span id="cb39-56"><a href="#cb39-56" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="fu">aes</span>(<span class="at">fill =</span> dimension, <span class="at">size =</span> row <span class="sc">==</span> <span class="dv">0</span>), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>) <span class="sc">+</span></span>
-<span id="cb39-57"><a href="#cb39-57" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_text</span>(<span class="fu">aes</span>(<span class="at">label =</span> key), <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">fontface =</span> <span class="st">&quot;bold&quot;</span>, <span class="at">size =</span> <span class="fl">3.5</span>) <span class="sc">+</span></span>
-<span id="cb39-58"><a href="#cb39-58" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_text</span>(<span class="fu">aes</span>(<span class="at">x =</span> column <span class="sc">+</span> <span class="fl">0.06</span>, <span class="at">label =</span> label, <span class="at">fontface =</span> <span class="fu">if_else</span>(row <span class="sc">==</span> <span class="dv">0</span>, <span class="st">&quot;bold&quot;</span>, <span class="st">&quot;plain&quot;</span>)), <span class="at">hjust =</span> <span class="dv">0</span>, <span class="at">size =</span> <span class="fl">3.6</span>) <span class="sc">+</span></span>
-<span id="cb39-59"><a href="#cb39-59" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_fill_manual</span>(<span class="at">values =</span> dimension_colors) <span class="sc">+</span></span>
-<span id="cb39-60"><a href="#cb39-60" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_size_manual</span>(<span class="at">values =</span> <span class="fu">c</span>(<span class="st">`</span><span class="at">TRUE</span><span class="st">`</span> <span class="ot">=</span> <span class="dv">10</span>, <span class="st">`</span><span class="at">FALSE</span><span class="st">`</span> <span class="ot">=</span> <span class="fl">7.5</span>)) <span class="sc">+</span></span>
-<span id="cb39-61"><a href="#cb39-61" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_y_reverse</span>(<span class="at">expand =</span> <span class="fu">expansion</span>(<span class="at">add =</span> <span class="fl">0.6</span>)) <span class="sc">+</span></span>
-<span id="cb39-62"><a href="#cb39-62" aria-hidden="true" tabindex="-1"></a>  <span class="fu">coord_cartesian</span>(<span class="at">xlim =</span> <span class="fu">c</span>(<span class="fl">0.9</span>, <span class="fu">max</span>(node_labels<span class="sc">$</span>column) <span class="sc">+</span> <span class="fl">0.9</span>), <span class="at">clip =</span> <span class="st">&quot;off&quot;</span>) <span class="sc">+</span></span>
-<span id="cb39-63"><a href="#cb39-63" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_void</span>() <span class="sc">+</span></span>
-<span id="cb39-64"><a href="#cb39-64" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme</span>(<span class="at">legend.position =</span> <span class="st">&quot;none&quot;</span>)</span>
-<span id="cb39-65"><a href="#cb39-65" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb39-66"><a href="#cb39-66" aria-hidden="true" tabindex="-1"></a>paper_structure <span class="ot">&lt;-</span> patchwork<span class="sc">::</span><span class="fu">wrap_plots</span>(paper_tree, paper_legend, <span class="at">ncol =</span> <span class="dv">1</span>, <span class="at">heights =</span> <span class="fu">c</span>(<span class="fl">9.5</span>, <span class="fl">0.27</span> <span class="sc">*</span> (<span class="fu">max</span>(node_labels<span class="sc">$</span>row) <span class="sc">+</span> <span class="fl">1.2</span>)))</span>
-<span id="cb39-67"><a href="#cb39-67" aria-hidden="true" tabindex="-1"></a><span class="fu">save_figure</span>(paper_structure, <span class="st">&quot;structure&quot;</span>, <span class="at">width =</span> <span class="dv">10</span>, <span class="at">height =</span> <span class="fl">11.8</span>)</span>
-<span id="cb39-68"><a href="#cb39-68" aria-hidden="true" tabindex="-1"></a>paper_structure</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb41"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="co"># The tree of fig-ega (its nodes, edges, and links between the higher-order dimensions), with the absolute</span></span>
+<span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a><span class="co"># loading of each node on its group (of an index on its community, of a community on its dimension), by which</span></span>
+<span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a><span class="co"># the indices are ordered in their community (the leaves change places, the other nodes and the links do not)</span></span>
+<span id="cb41-4"><a href="#cb41-4" aria-hidden="true" tabindex="-1"></a>by_centrality <span class="ot">&lt;-</span> <span class="fu">arrange</span>(main_tree, <span class="fu">match</span>(community, main_communities<span class="sc">$</span>community), <span class="fu">desc</span>(<span class="fu">abs</span>(loading)))<span class="sc">$</span>index</span>
+<span id="cb41-5"><a href="#cb41-5" aria-hidden="true" tabindex="-1"></a>paper_nodes <span class="ot">&lt;-</span> nodes <span class="sc">|&gt;</span></span>
+<span id="cb41-6"><a href="#cb41-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">arrange</span>(<span class="fu">coalesce</span>(<span class="fu">match</span>(name, by_centrality), <span class="dv">0</span>L)) <span class="sc">|&gt;</span> <span class="co"># The other nodes first, in their order</span></span>
+<span id="cb41-7"><a href="#cb41-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(<span class="fu">select</span>(main_tree, <span class="at">name =</span> index, <span class="at">index_loading =</span> loading), <span class="at">by =</span> <span class="st">&quot;name&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb41-8"><a href="#cb41-8" aria-hidden="true" tabindex="-1"></a>  <span class="fu">left_join</span>(<span class="fu">transmute</span>(main_communities, <span class="at">name =</span> <span class="fu">paste0</span>(<span class="st">&quot;C&quot;</span>, community), <span class="at">community_loading =</span> loading), <span class="at">by =</span> <span class="st">&quot;name&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb41-9"><a href="#cb41-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">centrality =</span> <span class="fu">abs</span>(<span class="fu">coalesce</span>(index_loading, community_loading)), <span class="at">label =</span> <span class="fu">if_else</span>(level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>, <span class="fu">nice_name</span>(name), label))</span>
+<span id="cb41-10"><a href="#cb41-10" aria-hidden="true" tabindex="-1"></a>paper_edges <span class="ot">&lt;-</span> <span class="fu">arrange</span>(edges, <span class="fu">match</span>(to, by_centrality))</span>
+<span id="cb41-11"><a href="#cb41-11" aria-hidden="true" tabindex="-1"></a>paper_layout <span class="ot">&lt;-</span> <span class="fu">create_layout</span>(tidygraph<span class="sc">::</span><span class="fu">tbl_graph</span>(paper_nodes, paper_edges, <span class="at">node_key =</span> <span class="st">&quot;name&quot;</span>), <span class="at">layout =</span> <span class="st">&quot;dendrogram&quot;</span>, <span class="at">circular =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb41-12"><a href="#cb41-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Sizes of the nodes of a level, for loadings of 0 to 1</span></span>
+<span id="cb41-13"><a href="#cb41-13" aria-hidden="true" tabindex="-1"></a>node_size <span class="ot">&lt;-</span> \(level, range) scales<span class="sc">::</span><span class="fu">rescale</span>(paper_layout<span class="sc">$</span>centrality[paper_layout<span class="sc">$</span>level <span class="sc">==</span> level], <span class="at">to =</span> range, <span class="at">from =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span>))</span>
+<span id="cb41-14"><a href="#cb41-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb41-15"><a href="#cb41-15" aria-hidden="true" tabindex="-1"></a>paper_tree <span class="ot">&lt;-</span> <span class="fu">ggraph</span>(paper_layout) <span class="sc">+</span></span>
+<span id="cb41-16"><a href="#cb41-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_path</span>(</span>
+<span id="cb41-17"><a href="#cb41-17" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(x, y, <span class="at">group =</span> link, <span class="at">linewidth =</span> <span class="fl">0.2</span> <span class="sc">+</span> <span class="fl">2.8</span> <span class="sc">*</span> <span class="fu">abs</span>(r), <span class="at">colour =</span> <span class="fu">if_else</span>(r <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="st">&quot;Negative&quot;</span>, <span class="st">&quot;Positive&quot;</span>)),</span>
+<span id="cb41-18"><a href="#cb41-18" aria-hidden="true" tabindex="-1"></a>    <span class="at">data =</span> links, <span class="at">lineend =</span> <span class="st">&quot;round&quot;</span>, <span class="at">inherit.aes =</span> <span class="cn">FALSE</span></span>
+<span id="cb41-19"><a href="#cb41-19" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb41-20"><a href="#cb41-20" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_label</span>(</span>
+<span id="cb41-21"><a href="#cb41-21" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(x, y, <span class="at">label =</span> <span class="fu">sub</span>(<span class="st">&quot;^(-?)0</span><span class="sc">\\</span><span class="st">.&quot;</span>, <span class="st">&quot;</span><span class="sc">\\</span><span class="st">1.&quot;</span>, <span class="fu">sprintf</span>(<span class="st">&quot;%.2f&quot;</span>, r))), <span class="at">data =</span> link_labels,</span>
+<span id="cb41-22"><a href="#cb41-22" aria-hidden="true" tabindex="-1"></a>    <span class="at">size =</span> <span class="fl">2.8</span>, <span class="at">colour =</span> <span class="st">&quot;grey25&quot;</span>, <span class="at">fill =</span> <span class="st">&quot;white&quot;</span>, <span class="at">border.colour =</span> <span class="cn">NA</span>, <span class="at">label.padding =</span> <span class="fu">unit</span>(<span class="fl">0.1</span>, <span class="st">&quot;lines&quot;</span>), <span class="at">inherit.aes =</span> <span class="cn">FALSE</span></span>
+<span id="cb41-23"><a href="#cb41-23" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb41-24"><a href="#cb41-24" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_linewidth_identity</span>() <span class="sc">+</span></span>
+<span id="cb41-25"><a href="#cb41-25" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_colour_manual</span>(<span class="at">values =</span> sign_colors) <span class="sc">+</span></span>
+<span id="cb41-26"><a href="#cb41-26" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_edge_diagonal</span>(<span class="fu">aes</span>(<span class="at">filter =</span> <span class="sc">!</span><span class="fu">is.na</span>(loading), <span class="at">edge_width =</span> <span class="fu">abs</span>(loading), <span class="at">edge_colour =</span> <span class="fu">if_else</span>(loading <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="st">&quot;Negative&quot;</span>, <span class="st">&quot;Positive&quot;</span>))) <span class="sc">+</span></span>
+<span id="cb41-27"><a href="#cb41-27" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Leaves: white underneath, so that the branch does not show through the transparent ones</span></span>
+<span id="cb41-28"><a href="#cb41-28" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>), <span class="at">size =</span> <span class="fu">node_size</span>(<span class="st">&quot;index&quot;</span>, <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">8</span>)), <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>) <span class="sc">+</span></span>
+<span id="cb41-29"><a href="#cb41-29" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(</span>
+<span id="cb41-30"><a href="#cb41-30" aria-hidden="true" tabindex="-1"></a>    <span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>, <span class="at">fill =</span> dimension, <span class="at">alpha =</span> stability),</span>
+<span id="cb41-31"><a href="#cb41-31" aria-hidden="true" tabindex="-1"></a>    <span class="at">size =</span> <span class="fu">node_size</span>(<span class="st">&quot;index&quot;</span>, <span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">8</span>)), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">stroke =</span> <span class="fl">0.3</span></span>
+<span id="cb41-32"><a href="#cb41-32" aria-hidden="true" tabindex="-1"></a>  ) <span class="sc">+</span></span>
+<span id="cb41-33"><a href="#cb41-33" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Numbered nodes: no smaller than their number</span></span>
+<span id="cb41-34"><a href="#cb41-34" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;lower&quot;</span>, <span class="at">fill =</span> dimension), <span class="at">size =</span> <span class="fu">node_size</span>(<span class="st">&quot;lower&quot;</span>, <span class="fu">c</span>(<span class="fl">6.5</span>, <span class="dv">13</span>)), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>) <span class="sc">+</span></span>
+<span id="cb41-35"><a href="#cb41-35" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_point</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;higher&quot;</span>, <span class="at">fill =</span> dimension), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">size =</span> <span class="dv">12</span>) <span class="sc">+</span></span>
+<span id="cb41-36"><a href="#cb41-36" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_text</span>(<span class="fu">aes</span>(<span class="at">filter =</span> level <span class="sc">%in%</span> <span class="fu">c</span>(<span class="st">&quot;lower&quot;</span>, <span class="st">&quot;higher&quot;</span>), <span class="at">label =</span> label), <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">fontface =</span> <span class="st">&quot;bold&quot;</span>, <span class="at">size =</span> <span class="fl">3.5</span>) <span class="sc">+</span></span>
+<span id="cb41-37"><a href="#cb41-37" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_node_text</span>(<span class="fu">aes</span>(</span>
+<span id="cb41-38"><a href="#cb41-38" aria-hidden="true" tabindex="-1"></a>    <span class="at">filter =</span> level <span class="sc">==</span> <span class="st">&quot;index&quot;</span>, <span class="at">label =</span> label, <span class="at">x =</span> <span class="fl">1.075</span> <span class="sc">*</span> x, <span class="at">y =</span> <span class="fl">1.075</span> <span class="sc">*</span> y,</span>
+<span id="cb41-39"><a href="#cb41-39" aria-hidden="true" tabindex="-1"></a>    <span class="at">angle =</span> <span class="fu">atan2</span>(y, x) <span class="sc">*</span> <span class="dv">180</span> <span class="sc">/</span> pi <span class="sc">+</span> <span class="fu">if_else</span>(x <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="dv">180</span>, <span class="dv">0</span>), <span class="at">hjust =</span> <span class="fu">if_else</span>(x <span class="sc">&lt;</span> <span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">0</span>)</span>
+<span id="cb41-40"><a href="#cb41-40" aria-hidden="true" tabindex="-1"></a>  ), <span class="at">size =</span> <span class="fl">3.2</span>) <span class="sc">+</span></span>
+<span id="cb41-41"><a href="#cb41-41" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_edge_colour_manual</span>(<span class="at">values =</span> sign_colors) <span class="sc">+</span></span>
+<span id="cb41-42"><a href="#cb41-42" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_edge_width_continuous</span>(<span class="at">range =</span> <span class="fu">c</span>(<span class="fl">0.2</span>, <span class="dv">3</span>), <span class="at">limits =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span>)) <span class="sc">+</span></span>
+<span id="cb41-43"><a href="#cb41-43" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_fill_manual</span>(<span class="at">values =</span> dimension_colors) <span class="sc">+</span></span>
+<span id="cb41-44"><a href="#cb41-44" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_alpha_continuous</span>(<span class="at">range =</span> <span class="fu">c</span>(<span class="fl">0.1</span>, <span class="dv">1</span>), <span class="at">limits =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">1</span>)) <span class="sc">+</span></span>
+<span id="cb41-45"><a href="#cb41-45" aria-hidden="true" tabindex="-1"></a>  <span class="fu">coord_fixed</span>(<span class="at">xlim =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="fl">1.5</span>, <span class="fl">1.5</span>), <span class="at">ylim =</span> <span class="fu">c</span>(<span class="sc">-</span><span class="fl">1.4</span>, <span class="fl">1.45</span>), <span class="at">clip =</span> <span class="st">&quot;off&quot;</span>) <span class="sc">+</span> <span class="co"># Room for the labels</span></span>
+<span id="cb41-46"><a href="#cb41-46" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_void</span>() <span class="sc">+</span></span>
+<span id="cb41-47"><a href="#cb41-47" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme</span>(<span class="at">legend.position =</span> <span class="st">&quot;none&quot;</span>)</span>
+<span id="cb41-48"><a href="#cb41-48" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb41-49"><a href="#cb41-49" aria-hidden="true" tabindex="-1"></a><span class="co"># Labels of the numbered nodes: one column per higher-order dimension, its communities below it</span></span>
+<span id="cb41-50"><a href="#cb41-50" aria-hidden="true" tabindex="-1"></a>node_labels <span class="ot">&lt;-</span> <span class="fu">bind_rows</span>(</span>
+<span id="cb41-51"><a href="#cb41-51" aria-hidden="true" tabindex="-1"></a>  <span class="fu">transmute</span>(higher_table, dimension, <span class="at">row =</span> <span class="dv">0</span>, <span class="at">key =</span> <span class="fu">paste0</span>(<span class="st">&quot;H&quot;</span>, dimension), <span class="at">label =</span> Label),</span>
+<span id="cb41-52"><a href="#cb41-52" aria-hidden="true" tabindex="-1"></a>  <span class="fu">transmute</span>(<span class="fu">mutate</span>(interpretation, <span class="at">row =</span> <span class="fu">row_number</span>(), <span class="at">.by =</span> dimension), dimension, row, <span class="at">key =</span> community, <span class="at">label =</span> Label)</span>
+<span id="cb41-53"><a href="#cb41-53" aria-hidden="true" tabindex="-1"></a>) <span class="sc">|&gt;</span></span>
+<span id="cb41-54"><a href="#cb41-54" aria-hidden="true" tabindex="-1"></a>  <span class="fu">mutate</span>(<span class="at">column =</span> <span class="fu">match</span>(dimension, <span class="fu">unique</span>(main_communities<span class="sc">$</span>dimension)))</span>
+<span id="cb41-55"><a href="#cb41-55" aria-hidden="true" tabindex="-1"></a>paper_legend <span class="ot">&lt;-</span> <span class="fu">ggplot</span>(node_labels, <span class="fu">aes</span>(column, row)) <span class="sc">+</span></span>
+<span id="cb41-56"><a href="#cb41-56" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="fu">aes</span>(<span class="at">fill =</span> dimension, <span class="at">size =</span> row <span class="sc">==</span> <span class="dv">0</span>), <span class="at">shape =</span> <span class="dv">21</span>, <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>) <span class="sc">+</span></span>
+<span id="cb41-57"><a href="#cb41-57" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_text</span>(<span class="fu">aes</span>(<span class="at">label =</span> key), <span class="at">colour =</span> <span class="st">&quot;white&quot;</span>, <span class="at">fontface =</span> <span class="st">&quot;bold&quot;</span>, <span class="at">size =</span> <span class="fl">3.5</span>) <span class="sc">+</span></span>
+<span id="cb41-58"><a href="#cb41-58" aria-hidden="true" tabindex="-1"></a>  <span class="fu">geom_text</span>(<span class="fu">aes</span>(<span class="at">x =</span> column <span class="sc">+</span> <span class="fl">0.06</span>, <span class="at">label =</span> label, <span class="at">fontface =</span> <span class="fu">if_else</span>(row <span class="sc">==</span> <span class="dv">0</span>, <span class="st">&quot;bold&quot;</span>, <span class="st">&quot;plain&quot;</span>)), <span class="at">hjust =</span> <span class="dv">0</span>, <span class="at">size =</span> <span class="fl">3.6</span>) <span class="sc">+</span></span>
+<span id="cb41-59"><a href="#cb41-59" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_fill_manual</span>(<span class="at">values =</span> dimension_colors) <span class="sc">+</span></span>
+<span id="cb41-60"><a href="#cb41-60" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_size_manual</span>(<span class="at">values =</span> <span class="fu">c</span>(<span class="st">`</span><span class="at">TRUE</span><span class="st">`</span> <span class="ot">=</span> <span class="dv">10</span>, <span class="st">`</span><span class="at">FALSE</span><span class="st">`</span> <span class="ot">=</span> <span class="fl">7.5</span>)) <span class="sc">+</span></span>
+<span id="cb41-61"><a href="#cb41-61" aria-hidden="true" tabindex="-1"></a>  <span class="fu">scale_y_reverse</span>(<span class="at">expand =</span> <span class="fu">expansion</span>(<span class="at">add =</span> <span class="fl">0.6</span>)) <span class="sc">+</span></span>
+<span id="cb41-62"><a href="#cb41-62" aria-hidden="true" tabindex="-1"></a>  <span class="fu">coord_cartesian</span>(<span class="at">xlim =</span> <span class="fu">c</span>(<span class="fl">0.9</span>, <span class="fu">max</span>(node_labels<span class="sc">$</span>column) <span class="sc">+</span> <span class="fl">0.9</span>), <span class="at">clip =</span> <span class="st">&quot;off&quot;</span>) <span class="sc">+</span></span>
+<span id="cb41-63"><a href="#cb41-63" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme_void</span>() <span class="sc">+</span></span>
+<span id="cb41-64"><a href="#cb41-64" aria-hidden="true" tabindex="-1"></a>  <span class="fu">theme</span>(<span class="at">legend.position =</span> <span class="st">&quot;none&quot;</span>)</span>
+<span id="cb41-65"><a href="#cb41-65" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb41-66"><a href="#cb41-66" aria-hidden="true" tabindex="-1"></a>paper_structure <span class="ot">&lt;-</span> patchwork<span class="sc">::</span><span class="fu">wrap_plots</span>(paper_tree, paper_legend, <span class="at">ncol =</span> <span class="dv">1</span>, <span class="at">heights =</span> <span class="fu">c</span>(<span class="fl">9.5</span>, <span class="fl">0.27</span> <span class="sc">*</span> (<span class="fu">max</span>(node_labels<span class="sc">$</span>row) <span class="sc">+</span> <span class="fl">1.2</span>)))</span>
+<span id="cb41-67"><a href="#cb41-67" aria-hidden="true" tabindex="-1"></a><span class="fu">save_figure</span>(paper_structure, <span class="st">&quot;structure&quot;</span>, <span class="at">width =</span> <span class="dv">10</span>, <span class="at">height =</span> <span class="fl">11.8</span>)</span>
+<span id="cb41-68"><a href="#cb41-68" aria-hidden="true" tabindex="-1"></a>paper_structure</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output-display">
 <div id="fig-paper-structure" class="quarto-float quarto-figure quarto-figure-center anchored">
@@ -6587,74 +6924,76 @@ Figure 11: Hierarchical EGA of the indices in the main condition and reference,
 <div class="cell">
 <details open class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb40"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb40-1"><a href="#cb40-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Names of the external markers in the paper: &quot;Freqband_RelPower_Alpha&quot; -&gt; &quot;Relative alpha power&quot;</span></span>
-<span id="cb40-2"><a href="#cb40-2" aria-hidden="true" tabindex="-1"></a>nice_marker <span class="ot">&lt;-</span> <span class="cf">function</span>(x) {</span>
-<span id="cb40-3"><a href="#cb40-3" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">short_name</span>(x)</span>
-<span id="cb40-4"><a href="#cb40-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">case_when</span>(</span>
-<span id="cb40-5"><a href="#cb40-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_detect</span>(x, <span class="st">&quot;^RelPower_&quot;</span>) <span class="sc">~</span> <span class="fu">paste</span>(<span class="st">&quot;Relative&quot;</span>, <span class="fu">str_to_lower</span>(<span class="fu">str_remove</span>(x, <span class="st">&quot;^RelPower_&quot;</span>)), <span class="st">&quot;power&quot;</span>),</span>
-<span id="cb40-6"><a href="#cb40-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_detect</span>(x, <span class="st">&quot;^Power_&quot;</span>) <span class="sc">~</span> <span class="fu">paste</span>(<span class="fu">str_remove</span>(x, <span class="st">&quot;^Power_&quot;</span>), <span class="st">&quot;power&quot;</span>),</span>
-<span id="cb40-7"><a href="#cb40-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">.default =</span> <span class="fu">recode</span>(</span>
-<span id="cb40-8"><a href="#cb40-8" aria-hidden="true" tabindex="-1"></a>      x, <span class="at">Aperiodic_Exponent =</span> <span class="st">&quot;Aperiodic exponent&quot;</span>, <span class="at">Aperiodic_Offset =</span> <span class="st">&quot;Aperiodic offset&quot;</span>, <span class="at">AlphaPeak_Frequency =</span> <span class="st">&quot;Alpha peak frequency&quot;</span>,</span>
-<span id="cb40-9"><a href="#cb40-9" aria-hidden="true" tabindex="-1"></a>      <span class="at">AlphaPeak_Power =</span> <span class="st">&quot;Alpha peak power&quot;</span>, <span class="at">AlphaPeak_Bandwidth =</span> <span class="st">&quot;Alpha peak bandwidth&quot;</span>, <span class="at">AmplitudeVariability =</span> <span class="st">&quot;Amplitude variability&quot;</span>,</span>
-<span id="cb40-10"><a href="#cb40-10" aria-hidden="true" tabindex="-1"></a>      <span class="at">Interpolated =</span> <span class="st">&quot;Interpolated epochs&quot;</span>, <span class="at">RejectedEpochs =</span> <span class="st">&quot;Rejected epochs&quot;</span></span>
-<span id="cb40-11"><a href="#cb40-11" aria-hidden="true" tabindex="-1"></a>    )</span>
-<span id="cb40-12"><a href="#cb40-12" aria-hidden="true" tabindex="-1"></a>  )</span>
-<span id="cb40-13"><a href="#cb40-13" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb40-14"><a href="#cb40-14" aria-hidden="true" tabindex="-1"></a>top_marker <span class="ot">&lt;-</span> <span class="cf">function</span>(score) { <span class="co"># The marker a score follows most</span></span>
-<span id="cb40-15"><a href="#cb40-15" aria-hidden="true" tabindex="-1"></a>  r <span class="ot">&lt;-</span> <span class="fu">marker_r</span>(score)</span>
-<span id="cb40-16"><a href="#cb40-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">tibble</span>(<span class="at">Marker =</span> <span class="fu">nice_marker</span>(<span class="fu">names</span>(r)[<span class="fu">which.max</span>(<span class="fu">abs</span>(r))]), <span class="at">r =</span> r[[<span class="fu">which.max</span>(<span class="fu">abs</span>(r))]])</span>
-<span id="cb40-17"><a href="#cb40-17" aria-hidden="true" tabindex="-1"></a>}</span>
-<span id="cb40-18"><a href="#cb40-18" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb40-19"><a href="#cb40-19" aria-hidden="true" tabindex="-1"></a>study3 <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
-<span id="cb40-20"><a href="#cb40-20" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Sample and items</span></span>
-<span id="cb40-21"><a href="#cb40-21" aria-hidden="true" tabindex="-1"></a>  <span class="at">n =</span> <span class="fu">nrow</span>(x_main), <span class="at">n_all =</span> <span class="fu">nrow</span>(x_608), <span class="at">n_channels =</span> <span class="fu">length</span>(channels), <span class="at">n_indices =</span> <span class="fu">nrow</span>(tiers),</span>
-<span id="cb40-22"><a href="#cb40-22" aria-hidden="true" tabindex="-1"></a>  <span class="at">embedding =</span> <span class="fu">short_name</span>(<span class="fu">str_subset</span>(whole_scalp, <span class="st">&quot;^Embedding_&quot;</span>)), <span class="at">regional =</span> <span class="fu">short_name</span>(regional), <span class="at">n_items =</span> <span class="fu">length</span>(indices),</span>
-<span id="cb40-23"><a href="#cb40-23" aria-hidden="true" tabindex="-1"></a>  <span class="at">no_window =</span> no_window, <span class="at">reference_similarity =</span> reference_similarity,</span>
-<span id="cb40-24"><a href="#cb40-24" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Redundancy</span></span>
-<span id="cb40-25"><a href="#cb40-25" aria-hidden="true" tabindex="-1"></a>  <span class="at">redundancy =</span> <span class="fu">select</span>(choice, Set, <span class="at">Index =</span> name, Reliability, <span class="at">Settings =</span> n_settings, Time, <span class="at">Eligible =</span> eligible, Kept, Rule),</span>
-<span id="cb40-26"><a href="#cb40-26" aria-hidden="true" tabindex="-1"></a>  <span class="at">partly =</span> <span class="fu">paste</span>(<span class="fu">short_name</span>(partly<span class="sc">$</span>i), <span class="fu">short_name</span>(partly<span class="sc">$</span>j), <span class="at">sep =</span> <span class="st">&quot;–&quot;</span>, <span class="at">recycle0 =</span> <span class="cn">TRUE</span>),</span>
-<span id="cb40-27"><a href="#cb40-27" aria-hidden="true" tabindex="-1"></a>  <span class="at">n_kept =</span> <span class="fu">length</span>(kept), <span class="at">n_kept_indices =</span> <span class="fu">n_distinct</span>(<span class="fu">item_index</span>(kept)),</span>
-<span id="cb40-28"><a href="#cb40-28" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Main structure</span></span>
-<span id="cb40-29"><a href="#cb40-29" aria-hidden="true" tabindex="-1"></a>  <span class="at">ega =</span> <span class="fu">ega_table</span>(boot), <span class="at">higher_ndim =</span> <span class="fu">c</span>(higher_ndim),</span>
-<span id="cb40-30"><a href="#cb40-30" aria-hidden="true" tabindex="-1"></a>  <span class="at">all_items =</span> <span class="fu">list</span>(<span class="at">dimensions =</span> <span class="fu">c</span>(<span class="at">lower =</span> all<span class="sc">$</span>lower_order<span class="sc">$</span>n.dim, <span class="at">higher =</span> all<span class="sc">$</span>higher_order<span class="sc">$</span>n.dim), <span class="at">agreement =</span> all_agreement),</span>
-<span id="cb40-31"><a href="#cb40-31" aria-hidden="true" tabindex="-1"></a>  <span class="at">items =</span> <span class="fu">transmute</span>(ega_items, index, <span class="at">Index =</span> <span class="fu">nice_name</span>(index), <span class="at">Base =</span> <span class="fu">nice_name</span>(<span class="fu">item_index</span>(index)), dimension, community, loading, other, other_loading, lower, higher),</span>
-<span id="cb40-32"><a href="#cb40-32" aria-hidden="true" tabindex="-1"></a>  <span class="at">communities =</span> interpretation <span class="sc">|&gt;</span></span>
-<span id="cb40-33"><a href="#cb40-33" aria-hidden="true" tabindex="-1"></a>    <span class="fu">left_join</span>(<span class="fu">select</span>(main_communities, community, loading), <span class="at">by =</span> <span class="st">&quot;community&quot;</span>) <span class="sc">|&gt;</span></span>
-<span id="cb40-34"><a href="#cb40-34" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">top =</span> <span class="fu">map</span>(score, top_marker)) <span class="sc">|&gt;</span></span>
-<span id="cb40-35"><a href="#cb40-35" aria-hidden="true" tabindex="-1"></a>    <span class="fu">unnest</span>(top) <span class="sc">|&gt;</span></span>
-<span id="cb40-36"><a href="#cb40-36" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(dimension, community, Label, Family, loading, Marker, r, Spectral, Quality, Stability, Windows, Indices),</span>
-<span id="cb40-37"><a href="#cb40-37" aria-hidden="true" tabindex="-1"></a>  <span class="at">higher =</span> higher_table <span class="sc">|&gt;</span></span>
-<span id="cb40-38"><a href="#cb40-38" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">top =</span> <span class="fu">map</span>(score, top_marker)) <span class="sc">|&gt;</span></span>
-<span id="cb40-39"><a href="#cb40-39" aria-hidden="true" tabindex="-1"></a>    <span class="fu">unnest</span>(top) <span class="sc">|&gt;</span></span>
-<span id="cb40-40"><a href="#cb40-40" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(dimension, Label, Reading, Marker, r, Spectral, Quality, Stability),</span>
-<span id="cb40-41"><a href="#cb40-41" aria-hidden="true" tabindex="-1"></a>  <span class="at">higher_r =</span> higher_r,</span>
-<span id="cb40-42"><a href="#cb40-42" aria-hidden="true" tabindex="-1"></a>  <span class="co"># What the scores follow</span></span>
-<span id="cb40-43"><a href="#cb40-43" aria-hidden="true" tabindex="-1"></a>  <span class="at">n_spectral =</span> <span class="fu">length</span>(spectral), <span class="at">pc1_share =</span> pc1_share, <span class="at">pc1_exponent =</span> pc1_exponent,</span>
-<span id="cb40-44"><a href="#cb40-44" aria-hidden="true" tabindex="-1"></a>  <span class="at">close =</span> <span class="fu">select</span>(close, a, b, r),</span>
-<span id="cb40-45"><a href="#cb40-45" aria-hidden="true" tabindex="-1"></a>  <span class="at">markers =</span> <span class="fu">c</span>(</span>
-<span id="cb40-46"><a href="#cb40-46" aria-hidden="true" tabindex="-1"></a>    <span class="at">posterior_ordinal_alpha =</span> <span class="fu">marker_r</span>(interpretation<span class="sc">$</span>score[[<span class="fu">labelled</span>(<span class="st">&quot;Posterior ordinal entropy&quot;</span>)]])[[<span class="st">&quot;Freqband_RelPower_Alpha&quot;</span>]],</span>
-<span id="cb40-47"><a href="#cb40-47" aria-hidden="true" tabindex="-1"></a>    <span class="at">frontal_ordinal_beta =</span> <span class="fu">marker_r</span>(interpretation<span class="sc">$</span>score[[<span class="fu">labelled</span>(<span class="st">&quot;Frontal ordinal entropy&quot;</span>)]])[[<span class="st">&quot;Freqband_RelPower_Beta&quot;</span>]],</span>
-<span id="cb40-48"><a href="#cb40-48" aria-hidden="true" tabindex="-1"></a>    <span class="at">normality_amplitude =</span> <span class="fu">marker_r</span>(interpretation<span class="sc">$</span>score[[<span class="fu">labelled</span>(<span class="st">&quot;Normality&quot;</span>)]])[[<span class="st">&quot;Quality_AmplitudeVariability&quot;</span>]]</span>
-<span id="cb40-49"><a href="#cb40-49" aria-hidden="true" tabindex="-1"></a>  ),</span>
-<span id="cb40-50"><a href="#cb40-50" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Invariance and sensitivity</span></span>
-<span id="cb40-51"><a href="#cb40-51" aria-hidden="true" tabindex="-1"></a>  <span class="at">invariance =</span> invariance_table,</span>
-<span id="cb40-52"><a href="#cb40-52" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Higher-order dimension of each item in each structure (the main one, the other conditions and references, all participants)</span></span>
-<span id="cb40-53"><a href="#cb40-53" aria-hidden="true" tabindex="-1"></a>  <span class="at">solutions =</span> <span class="fu">bind_rows</span>(</span>
-<span id="cb40-54"><a href="#cb40-54" aria-hidden="true" tabindex="-1"></a>    <span class="fu">tibble</span>(<span class="at">structure =</span> <span class="st">&quot;Main&quot;</span>, <span class="at">index =</span> main_tree<span class="sc">$</span>index, <span class="at">dimension =</span> <span class="fu">as.character</span>(main_tree<span class="sc">$</span>dimension)),</span>
-<span id="cb40-55"><a href="#cb40-55" aria-hidden="true" tabindex="-1"></a>    <span class="fu">list_rbind</span>(<span class="fu">imap</span>(solutions, \(membership, name) <span class="fu">tibble</span>(<span class="at">structure =</span> name, <span class="at">index =</span> main_tree<span class="sc">$</span>index, <span class="at">dimension =</span> <span class="fu">as.character</span>(membership[main_tree<span class="sc">$</span>index]))))</span>
-<span id="cb40-56"><a href="#cb40-56" aria-hidden="true" tabindex="-1"></a>  ),</span>
-<span id="cb40-57"><a href="#cb40-57" aria-hidden="true" tabindex="-1"></a>  <span class="at">EGAnet =</span> <span class="fu">as.character</span>(<span class="fu">packageVersion</span>(<span class="st">&quot;EGAnet&quot;</span>)),</span>
-<span id="cb40-58"><a href="#cb40-58" aria-hidden="true" tabindex="-1"></a>  <span class="at">sensitivity =</span> <span class="fu">list</span>(</span>
-<span id="cb40-59"><a href="#cb40-59" aria-hidden="true" tabindex="-1"></a>    <span class="at">ega =</span> <span class="fu">ega_table</span>(boot_608), <span class="at">agreement =</span> sensitivity_agreement, <span class="at">n_pairs =</span> <span class="fu">sum</span>(index_flags_608<span class="sc">$</span>Redundant),</span>
-<span id="cb40-60"><a href="#cb40-60" aria-hidden="true" tabindex="-1"></a>    <span class="at">n_kept =</span> <span class="fu">length</span>(kept_608), <span class="at">n_common =</span> <span class="fu">length</span>(common),</span>
-<span id="cb40-61"><a href="#cb40-61" aria-hidden="true" tabindex="-1"></a>    <span class="at">pairs_all_only =</span> pairs_608_only, <span class="at">pairs_main_only =</span> pairs_main_only, <span class="at">kept_all_only =</span> kept_608_only, <span class="at">kept_main_only =</span> kept_main_only</span>
-<span id="cb40-62"><a href="#cb40-62" aria-hidden="true" tabindex="-1"></a>  )</span>
-<span id="cb40-63"><a href="#cb40-63" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb40-64"><a href="#cb40-64" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(study3, <span class="st">&quot;../paper/figures/structure.rds&quot;</span>)</span>
-<span id="cb40-65"><a href="#cb40-65" aria-hidden="true" tabindex="-1"></a><span class="fu">str</span>(study3, <span class="at">max.level =</span> <span class="dv">1</span>, <span class="at">give.attr =</span> <span class="cn">FALSE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb42"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb42-1"><a href="#cb42-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Names of the external markers in the paper: &quot;Freqband_RelPower_Alpha&quot; -&gt; &quot;Relative alpha power&quot;</span></span>
+<span id="cb42-2"><a href="#cb42-2" aria-hidden="true" tabindex="-1"></a>nice_marker <span class="ot">&lt;-</span> <span class="cf">function</span>(x) {</span>
+<span id="cb42-3"><a href="#cb42-3" aria-hidden="true" tabindex="-1"></a>  x <span class="ot">&lt;-</span> <span class="fu">short_name</span>(x)</span>
+<span id="cb42-4"><a href="#cb42-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">case_when</span>(</span>
+<span id="cb42-5"><a href="#cb42-5" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_detect</span>(x, <span class="st">&quot;^RelPower_&quot;</span>) <span class="sc">~</span> <span class="fu">paste</span>(<span class="st">&quot;Relative&quot;</span>, <span class="fu">str_to_lower</span>(<span class="fu">str_remove</span>(x, <span class="st">&quot;^RelPower_&quot;</span>)), <span class="st">&quot;power&quot;</span>),</span>
+<span id="cb42-6"><a href="#cb42-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">str_detect</span>(x, <span class="st">&quot;^Power_&quot;</span>) <span class="sc">~</span> <span class="fu">paste</span>(<span class="fu">str_remove</span>(x, <span class="st">&quot;^Power_&quot;</span>), <span class="st">&quot;power&quot;</span>),</span>
+<span id="cb42-7"><a href="#cb42-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">.default =</span> <span class="fu">recode</span>(</span>
+<span id="cb42-8"><a href="#cb42-8" aria-hidden="true" tabindex="-1"></a>      x, <span class="at">Aperiodic_Exponent =</span> <span class="st">&quot;Aperiodic exponent&quot;</span>, <span class="at">Aperiodic_Offset =</span> <span class="st">&quot;Aperiodic offset&quot;</span>, <span class="at">AlphaPeak_Frequency =</span> <span class="st">&quot;Alpha peak frequency&quot;</span>,</span>
+<span id="cb42-9"><a href="#cb42-9" aria-hidden="true" tabindex="-1"></a>      <span class="at">AlphaPeak_Power =</span> <span class="st">&quot;Alpha peak power&quot;</span>, <span class="at">AlphaPeak_Bandwidth =</span> <span class="st">&quot;Alpha peak bandwidth&quot;</span>, <span class="at">AmplitudeVariability =</span> <span class="st">&quot;Amplitude variability&quot;</span>,</span>
+<span id="cb42-10"><a href="#cb42-10" aria-hidden="true" tabindex="-1"></a>      <span class="at">Interpolated =</span> <span class="st">&quot;Interpolated epochs&quot;</span>, <span class="at">RejectedEpochs =</span> <span class="st">&quot;Rejected epochs&quot;</span></span>
+<span id="cb42-11"><a href="#cb42-11" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb42-12"><a href="#cb42-12" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb42-13"><a href="#cb42-13" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb42-14"><a href="#cb42-14" aria-hidden="true" tabindex="-1"></a>top_marker <span class="ot">&lt;-</span> <span class="cf">function</span>(score) { <span class="co"># The marker a score follows most</span></span>
+<span id="cb42-15"><a href="#cb42-15" aria-hidden="true" tabindex="-1"></a>  r <span class="ot">&lt;-</span> <span class="fu">marker_r</span>(score)</span>
+<span id="cb42-16"><a href="#cb42-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">tibble</span>(<span class="at">Marker =</span> <span class="fu">nice_marker</span>(<span class="fu">names</span>(r)[<span class="fu">which.max</span>(<span class="fu">abs</span>(r))]), <span class="at">r =</span> r[[<span class="fu">which.max</span>(<span class="fu">abs</span>(r))]])</span>
+<span id="cb42-17"><a href="#cb42-17" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb42-18"><a href="#cb42-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb42-19"><a href="#cb42-19" aria-hidden="true" tabindex="-1"></a>study3 <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb42-20"><a href="#cb42-20" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Sample and items</span></span>
+<span id="cb42-21"><a href="#cb42-21" aria-hidden="true" tabindex="-1"></a>  <span class="at">n =</span> <span class="fu">nrow</span>(x_main), <span class="at">n_all =</span> <span class="fu">nrow</span>(x_608), <span class="at">n_channels =</span> <span class="fu">length</span>(channels), <span class="at">n_indices =</span> <span class="fu">nrow</span>(tiers),</span>
+<span id="cb42-22"><a href="#cb42-22" aria-hidden="true" tabindex="-1"></a>  <span class="at">embedding =</span> <span class="fu">short_name</span>(<span class="fu">str_subset</span>(whole_scalp, <span class="st">&quot;^Embedding_&quot;</span>)), <span class="at">regional =</span> <span class="fu">short_name</span>(regional), <span class="at">n_items =</span> <span class="fu">length</span>(indices),</span>
+<span id="cb42-23"><a href="#cb42-23" aria-hidden="true" tabindex="-1"></a>  <span class="at">no_window =</span> no_window, <span class="at">reference_similarity =</span> reference_similarity,</span>
+<span id="cb42-24"><a href="#cb42-24" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Redundancy</span></span>
+<span id="cb42-25"><a href="#cb42-25" aria-hidden="true" tabindex="-1"></a>  <span class="at">redundancy =</span> <span class="fu">select</span>(choice, Set, <span class="at">Index =</span> name, Reliability, <span class="at">Settings =</span> n_settings, Time, <span class="at">Eligible =</span> eligible, Kept, Rule),</span>
+<span id="cb42-26"><a href="#cb42-26" aria-hidden="true" tabindex="-1"></a>  <span class="at">partly =</span> <span class="fu">paste</span>(<span class="fu">short_name</span>(partly<span class="sc">$</span>i), <span class="fu">short_name</span>(partly<span class="sc">$</span>j), <span class="at">sep =</span> <span class="st">&quot;–&quot;</span>, <span class="at">recycle0 =</span> <span class="cn">TRUE</span>),</span>
+<span id="cb42-27"><a href="#cb42-27" aria-hidden="true" tabindex="-1"></a>  <span class="at">n_kept =</span> <span class="fu">length</span>(kept), <span class="at">n_kept_indices =</span> <span class="fu">n_distinct</span>(<span class="fu">item_index</span>(kept)),</span>
+<span id="cb42-28"><a href="#cb42-28" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Main structure</span></span>
+<span id="cb42-29"><a href="#cb42-29" aria-hidden="true" tabindex="-1"></a>  <span class="at">ega =</span> <span class="fu">ega_table</span>(boot), <span class="at">higher_ndim =</span> <span class="fu">c</span>(higher_ndim),</span>
+<span id="cb42-30"><a href="#cb42-30" aria-hidden="true" tabindex="-1"></a>  <span class="at">all_items =</span> <span class="fu">list</span>(<span class="at">dimensions =</span> <span class="fu">c</span>(<span class="at">lower =</span> all<span class="sc">$</span>lower_order<span class="sc">$</span>n.dim, <span class="at">higher =</span> all<span class="sc">$</span>higher_order<span class="sc">$</span>n.dim), <span class="at">agreement =</span> all_agreement),</span>
+<span id="cb42-31"><a href="#cb42-31" aria-hidden="true" tabindex="-1"></a>  <span class="at">items =</span> <span class="fu">transmute</span>(ega_items, index, <span class="at">Index =</span> <span class="fu">nice_name</span>(index), <span class="at">Base =</span> <span class="fu">nice_name</span>(<span class="fu">item_index</span>(index)), dimension, community, loading, other, other_loading, lower, higher),</span>
+<span id="cb42-32"><a href="#cb42-32" aria-hidden="true" tabindex="-1"></a>  <span class="at">communities =</span> interpretation <span class="sc">|&gt;</span></span>
+<span id="cb42-33"><a href="#cb42-33" aria-hidden="true" tabindex="-1"></a>    <span class="fu">left_join</span>(<span class="fu">select</span>(main_communities, community, loading), <span class="at">by =</span> <span class="st">&quot;community&quot;</span>) <span class="sc">|&gt;</span></span>
+<span id="cb42-34"><a href="#cb42-34" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">top =</span> <span class="fu">map</span>(score, top_marker)) <span class="sc">|&gt;</span></span>
+<span id="cb42-35"><a href="#cb42-35" aria-hidden="true" tabindex="-1"></a>    <span class="fu">unnest</span>(top) <span class="sc">|&gt;</span></span>
+<span id="cb42-36"><a href="#cb42-36" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(dimension, community, Label, Family, loading, Marker, r, Spectral, Quality, Stability, Windows, Indices),</span>
+<span id="cb42-37"><a href="#cb42-37" aria-hidden="true" tabindex="-1"></a>  <span class="at">higher =</span> higher_table <span class="sc">|&gt;</span></span>
+<span id="cb42-38"><a href="#cb42-38" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">top =</span> <span class="fu">map</span>(score, top_marker)) <span class="sc">|&gt;</span></span>
+<span id="cb42-39"><a href="#cb42-39" aria-hidden="true" tabindex="-1"></a>    <span class="fu">unnest</span>(top) <span class="sc">|&gt;</span></span>
+<span id="cb42-40"><a href="#cb42-40" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(dimension, Label, Reading, Marker, r, Spectral, Quality, Stability),</span>
+<span id="cb42-41"><a href="#cb42-41" aria-hidden="true" tabindex="-1"></a>  <span class="at">higher_r =</span> higher_r,</span>
+<span id="cb42-42"><a href="#cb42-42" aria-hidden="true" tabindex="-1"></a>  <span class="co"># What the scores follow</span></span>
+<span id="cb42-43"><a href="#cb42-43" aria-hidden="true" tabindex="-1"></a>  <span class="at">n_spectral =</span> <span class="fu">length</span>(spectral), <span class="at">pc1_share =</span> pc1_share, <span class="at">pc1_exponent =</span> pc1_exponent,</span>
+<span id="cb42-44"><a href="#cb42-44" aria-hidden="true" tabindex="-1"></a>  <span class="at">close =</span> <span class="fu">select</span>(close, a, b, r),</span>
+<span id="cb42-45"><a href="#cb42-45" aria-hidden="true" tabindex="-1"></a>  <span class="at">markers =</span> <span class="fu">c</span>(</span>
+<span id="cb42-46"><a href="#cb42-46" aria-hidden="true" tabindex="-1"></a>    <span class="at">posterior_ordinal_alpha =</span> <span class="fu">marker_r</span>(interpretation<span class="sc">$</span>score[[<span class="fu">labelled</span>(<span class="st">&quot;Posterior ordinal entropy&quot;</span>)]])[[<span class="st">&quot;Freqband_RelPower_Alpha&quot;</span>]],</span>
+<span id="cb42-47"><a href="#cb42-47" aria-hidden="true" tabindex="-1"></a>    <span class="at">frontal_ordinal_beta =</span> <span class="fu">marker_r</span>(interpretation<span class="sc">$</span>score[[<span class="fu">labelled</span>(<span class="st">&quot;Frontal ordinal entropy&quot;</span>)]])[[<span class="st">&quot;Freqband_RelPower_Beta&quot;</span>]],</span>
+<span id="cb42-48"><a href="#cb42-48" aria-hidden="true" tabindex="-1"></a>    <span class="at">normality_amplitude =</span> <span class="fu">marker_r</span>(interpretation<span class="sc">$</span>score[[<span class="fu">labelled</span>(<span class="st">&quot;Normality&quot;</span>)]])[[<span class="st">&quot;Quality_AmplitudeVariability&quot;</span>]]</span>
+<span id="cb42-49"><a href="#cb42-49" aria-hidden="true" tabindex="-1"></a>  ),</span>
+<span id="cb42-50"><a href="#cb42-50" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Invariance and sensitivity</span></span>
+<span id="cb42-51"><a href="#cb42-51" aria-hidden="true" tabindex="-1"></a>  <span class="at">invariance =</span> invariance_table,</span>
+<span id="cb42-52"><a href="#cb42-52" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Higher-order dimension of each item in each structure (the main one, the other conditions and references, all participants)</span></span>
+<span id="cb42-53"><a href="#cb42-53" aria-hidden="true" tabindex="-1"></a>  <span class="at">solutions =</span> <span class="fu">bind_rows</span>(</span>
+<span id="cb42-54"><a href="#cb42-54" aria-hidden="true" tabindex="-1"></a>    <span class="fu">tibble</span>(<span class="at">structure =</span> <span class="st">&quot;Main&quot;</span>, <span class="at">index =</span> main_tree<span class="sc">$</span>index, <span class="at">dimension =</span> <span class="fu">as.character</span>(main_tree<span class="sc">$</span>dimension)),</span>
+<span id="cb42-55"><a href="#cb42-55" aria-hidden="true" tabindex="-1"></a>    <span class="fu">list_rbind</span>(<span class="fu">imap</span>(solutions, \(membership, name) <span class="fu">tibble</span>(<span class="at">structure =</span> name, <span class="at">index =</span> main_tree<span class="sc">$</span>index, <span class="at">dimension =</span> <span class="fu">as.character</span>(membership[main_tree<span class="sc">$</span>index]))))</span>
+<span id="cb42-56"><a href="#cb42-56" aria-hidden="true" tabindex="-1"></a>  ),</span>
+<span id="cb42-57"><a href="#cb42-57" aria-hidden="true" tabindex="-1"></a>  <span class="co"># The recommended indices (rule 13, added on 2026-11-30): one per community, and the minimal set, one per family</span></span>
+<span id="cb42-58"><a href="#cb42-58" aria-hidden="true" tabindex="-1"></a>  <span class="at">recommended =</span> <span class="fu">transmute</span>(recommended, index, <span class="at">Index =</span> <span class="fu">nice_name</span>(index), dimension, community, Label, Family, loading, Reliability, <span class="at">Settings =</span> n_settings, Time, Rule, family_fit, minimal),</span>
+<span id="cb42-59"><a href="#cb42-59" aria-hidden="true" tabindex="-1"></a>  <span class="at">EGAnet =</span> <span class="fu">as.character</span>(<span class="fu">packageVersion</span>(<span class="st">&quot;EGAnet&quot;</span>)),</span>
+<span id="cb42-60"><a href="#cb42-60" aria-hidden="true" tabindex="-1"></a>  <span class="at">sensitivity =</span> <span class="fu">list</span>(</span>
+<span id="cb42-61"><a href="#cb42-61" aria-hidden="true" tabindex="-1"></a>    <span class="at">ega =</span> <span class="fu">ega_table</span>(boot_608), <span class="at">agreement =</span> sensitivity_agreement, <span class="at">n_pairs =</span> <span class="fu">sum</span>(index_flags_608<span class="sc">$</span>Redundant),</span>
+<span id="cb42-62"><a href="#cb42-62" aria-hidden="true" tabindex="-1"></a>    <span class="at">n_kept =</span> <span class="fu">length</span>(kept_608), <span class="at">n_common =</span> <span class="fu">length</span>(common),</span>
+<span id="cb42-63"><a href="#cb42-63" aria-hidden="true" tabindex="-1"></a>    <span class="at">pairs_all_only =</span> pairs_608_only, <span class="at">pairs_main_only =</span> pairs_main_only, <span class="at">kept_all_only =</span> kept_608_only, <span class="at">kept_main_only =</span> kept_main_only</span>
+<span id="cb42-64"><a href="#cb42-64" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb42-65"><a href="#cb42-65" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb42-66"><a href="#cb42-66" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(study3, <span class="st">&quot;../paper/figures/structure.rds&quot;</span>)</span>
+<span id="cb42-67"><a href="#cb42-67" aria-hidden="true" tabindex="-1"></a><span class="fu">str</span>(study3, <span class="at">max.level =</span> <span class="dv">1</span>, <span class="at">give.attr =</span> <span class="cn">FALSE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>List of 29
+<pre><code>List of 30
  $ n                   : int 500
  $ n_all               : int 608
  $ n_channels          : int 63
@@ -6682,6 +7021,7 @@ Figure 11: Hierarchical EGA of the indices in the main condition and reference,
  $ markers             : Named num [1:3] -0.79 0.739 -0.791
  $ invariance          : tibble [3 × 9] (S3: tbl_df/tbl/data.frame)
  $ solutions           : tibble [435 × 3] (S3: tbl_df/tbl/data.frame)
+ $ recommended         : tibble [17 × 13] (S3: tbl_df/tbl/data.frame)
  $ EGAnet              : chr &quot;2.4.1&quot;
  $ sensitivity         :List of 9</code></pre>
 </div>

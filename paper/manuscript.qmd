@@ -81,7 +81,15 @@ human resting-state EEG, in three studies, one per report of analysis/ (split on
    with the parameters of Study 1 and the regional indices of Study 2, and its robustness
    (conditions, references, all participants; other datasets are not done). Its numbers and
    its figure are not computed here: the report saves them in paper/figures/ (see the notes
-   after its Discussion).
+   after its Discussion). Its recommended indices (rule 13 of analysis/rules.md, added on
+   2026-11-30 after the replication's results were seen; the full map, one per community,
+   and the minimal set, one per family) are in its Method, Results and Table structure.
+4. Study 4 (analysis/4_replication.qmd; drafted on 2026-11-30, to be read by the user): the
+   replication on PREDICT (ds005486), by rules 8-12 written before it was processed, and
+   the tests of the recommended indices (rule 14, added after). Its numbers and figure are
+   saved by the report in paper/figures/replication.rds and .pdf (render the report, after
+   3_structure.qmd, before the paper). Reported in the user's order of importance: the
+   structure and the recommended indices first, then the parameters (2026-11-30).
 
 The studies stay in one paper (decided 2026-11-02): the outcome is one finite set of
 recommendations, for the parameters (this delay, this dimension, this tolerance, this
@@ -243,6 +251,10 @@ by_length <- filter(df, channel %in% params$by_length$channels) # Channels of th
 
 source("../analysis/figures.R") # The figures of the paper are those of the reports (analysis/)
 
+# Study 4 (the replication on PREDICT): its numbers and figure come from analysis/4_replication.qmd (section Paper
+# Figures), which saves them in paper/figures/, since its bootstrap and benchmark take about 20 min
+r4 <- readRDS("figures/replication.rds")
+
 # Formatting of inline values
 f2 <- function(x) sprintf("%.2f", x)
 f2_range <- function(x) if (f2(min(x)) == f2(max(x))) f2(min(x)) else paste0(f2(min(x)), "–", f2(max(x)))
@@ -266,7 +278,7 @@ EEG preprocessing decisions further adds complexity. Whether to compute indices 
 Even computed well, the indices are too many for a study to report them all, and the choice of one or few is arbitrary and lends itself to cherry-picking. To better understand which indices empirically measure the same thing, we previously computed 112 indices on simulated signals that varied in their type, length, spectrum and noise, found that they formed about a dozen dimensions, and proposed a selection of 12 indices that covered most of their variance [@makowski2022structure]. However, the simulations varied the length of the signals and the colour of their noise by design, which says little about how the indices covary across the EEG of different people, which is what matters to compare people (e.g., patients and controls, or younger and older adults) and states. 
 <!-- On the EEG, some indices are also known to follow the power spectrum: Lempel-Ziv complexity follows its slope [@medel2023complexity], and multiscale entropy reflects the power at other timescales than those it is meant to measure [@kosciessa2020standard]. What the indices share may therefore be measured more simply. -->
 
-The present study examines these choices on the resting-state EEG of `r nrow(participants) + nrow(others)` adults of the Dortmund Vital Study [@getzmann2024resting], recorded with 64 channels, with the eyes closed and open, before and after a 2-h cognitive battery. We computed `r n_distinct(c(unlist(map(params$tier_indices, "indices")), new_indices))` complexity indices, nearly all the univariate indices of NeuroKit2 [@makowski2021neurokit2], with the CSD and the linked mastoids (and, in Studies 1 and 2, the average reference). We judged each choice by the differences between participants: whether it changed their order, and how reliably they were ordered, within a recording and across the battery. Study 1 examines the parameters of the time-delay embedding and the length of the windows, and recommends a window length and parameters for each index. Study 2 examines whether the indices order the participants in the same way at all scalp locations, so that a whole-scalp value suffices, and whether the linked mastoids can stand in for the CSD. Study 3 examines the structure of the indices computed in this way, whether it holds across conditions and references, and how much of it follows the power spectrum and the quality of the signal. Studies 1 and 2 use a calibration sample (the first `r nrow(participants)` participants) and Study 3 the other `r nrow(others)`, so that the structure is not estimated on the data the parameters were chosen on.
+The present study examines these choices on the resting-state EEG of `r nrow(participants) + nrow(others)` adults of the Dortmund Vital Study [@getzmann2024resting], recorded with 64 channels, with the eyes closed and open, before and after a 2-h cognitive battery. We computed `r n_distinct(c(unlist(map(params$tier_indices, "indices")), new_indices))` complexity indices, nearly all the univariate indices of NeuroKit2 [@makowski2021neurokit2], with the CSD and the linked mastoids (and, in Studies 1 and 2, the average reference). We judged each choice by the differences between participants: whether it changed their order, and how reliably they were ordered, within a recording and across the battery. Study 1 examines the parameters of the time-delay embedding and the length of the windows, and recommends a window length and parameters for each index. Study 2 examines whether the indices order the participants in the same way at all scalp locations, so that a whole-scalp value suffices, and whether the linked mastoids can stand in for the CSD. Study 3 examines the structure of the indices computed in this way, whether it holds across conditions and references, and how much of it follows the power spectrum and the quality of the signal. Study 4 tests whether these findings, and the indices recommended from the structure, hold in an independent dataset, recorded in another laboratory and in younger adults [@seminowicz2020novel]. Studies 1 and 2 use a calibration sample (the first `r nrow(participants)` participants) and Study 3 the other `r nrow(others)`, so that the structure is not estimated on the data the parameters were chosen on.
 
 
 # General Method
@@ -275,13 +287,13 @@ The present study examines these choices on the resting-state EEG of `r nrow(par
 
 The data come from the Dortmund Vital Study [@getzmann2024resting], an open-access dataset (OpenNeuro ds005385, CC0) of healthy adults aged 20 to 70 years. Each participant was recorded at rest for 3 min with the eyes closed and 3 min with the eyes open, before and after a cognitive battery of about 2 h, with 64 active electrodes (BrainProducts actiCAP) at 1000 Hz, referenced online to FCz. Studies 1 and 2 use the first session of a calibration sample, the first `r nrow(participants)` participants (by identifier; `r sum(participants$sex == "F")` women, `r round(100 * mean(participants$sex == "F"))`%; `r describe_age(participants)`, range `r min(participants$age)`–`r max(participants$age)`), that is, `r nrow(qc)` recordings (2 conditions × 2 recordings per participant). Study 3 uses the other `r nrow(others)` participants (`r sum(others$sex == "F")` women, `r round(100 * mean(others$sex == "F"))`%; `r describe_age(others)`, range `r min(others$age)`–`r max(others$age)`), as an independent sample. The two samples did not differ in age (Wilcoxon rank-sum test, *p* `r apa_p(samples_age$p.value)`) or sex ($\chi^2$ test, *p* `r apa_p(samples_sex$p.value)`).
 
-<!-- TODO: the replication datasets. -->
+Study 4 uses an independent dataset, PREDICT [@seminowicz2020novel; @chowdhury2025predicting] (OpenNeuro ds005486, CC0), from a study of the sensitivity to pain in healthy adults aged 18 to 44 years without chronic pain, at one site in Sydney, Australia. Each participant was recorded at rest for 5 min with the eyes closed, with 63 active electrodes (Brain Products actiCAP slim) at 5 or 25 kHz, referenced online to FCz, on a first day (day 0) and 2 days later (day 2). At the end of the day-0 session, nerve growth factor was injected into the right masseter muscle, so that the day-2 recording was made with a sore jaw muscle. `r r4$n_day0` participants had a day-0 recording (`r nrow(r4$excluded)` was excluded, as its rest lasted only a few seconds), and `r r4$n_pairs` of them also had a day-2 recording. Day 0 played the role of the recordings before the battery, and day 2 that of the recordings after it, which give the test–retest reliability (2 days apart rather than 2 h).
 
 ## Preprocessing
 
 Each recording was cropped to `r params$max_duration` s, after dropping its first and last `r params$crop_edges` s, so that all recordings had the same length. The online reference (FCz) was added back as a flat channel, so that its activity is recovered by re-referencing. The signals were band-pass filtered between `r params$l_freq` and `r params$h_freq` Hz (FIR filter, with a `r params$h_trans_bandwidth`-Hz upper transition band that removes the 50-Hz line noise) and resampled to `r params$sfreq` Hz. The high-pass removes the slow drifts of the DC-coupled amplifier, and the low-pass limits muscle activity, which dominates the scalp EEG above 30 Hz and would drive the complexity indices.
 
-Bad channels were interpolated, the signals re-referenced to the average, and ocular artefacts removed with an independent component analysis. The signals were then cut into `r params$epoch_duration`-s epochs, and bad epochs repaired or rejected with autoreject [@jas2017autoreject]. On average, `r pc(mean(qc$prop_epochs_rejected), 1)` of the epochs were rejected (at most `r pc(max(qc$prop_epochs_rejected))` in a recording). As interpolated signals are smoother, which matters for complexity indices, we report the proportion of interpolated channels in the kept epochs: `r pc(median(qc$prop_interpolated))` (median; interquartile range `r pc(quantile(qc$prop_interpolated, 0.25))`–`r pc(quantile(qc$prop_interpolated, 0.75))`).
+Bad channels were interpolated, the signals re-referenced to the average, and ocular artefacts removed with an independent component analysis. The signals were then cut into `r params$epoch_duration`-s epochs, and bad epochs repaired or rejected with autoreject [@jas2017autoreject]. On average, `r pc(mean(qc$prop_epochs_rejected), 1)` of the epochs were rejected (at most `r pc(max(qc$prop_epochs_rejected))` in a recording). As interpolated signals are smoother, which matters for complexity indices, we report the proportion of interpolated channels in the kept epochs: `r pc(median(qc$prop_interpolated))` (median; interquartile range `r pc(quantile(qc$prop_interpolated, 0.25))`–`r pc(quantile(qc$prop_interpolated, 0.75))`). The recordings of PREDICT were preprocessed in the same way and with the same parameters, from the first `r params$max_duration + 2 * params$crop_edges` s of their rest, after the calibration that preceded it (median rejected epochs `r pc(r4$qc[["rejected"]], 1)`; interpolated channels `r pc(r4$qc[["interpolated"]])`).
 
 The clean epochs were then re-referenced in two ways, which correspond to two situations: to the current source density (CSD), which is reference-free but is only accurate with high-density montages; and to the linked mastoids (the average of TP9 and TP10, which were then dropped), the usual choice with low-density montages (e.g., fewer than 64 channels). In Studies 1 and 2, they were also re-referenced to the average, the most common reference with high-density montages, for comparison. All references used the same clean epochs, so that only the reference differs.
 
@@ -453,7 +465,7 @@ fuzzy_rho <- length_columns(names(by_length), c("FuzzyEn_n1", "FuzzyEn", "FuzzyE
   )
 ```
 
-Fuzzy approximate entropy had a clear maximum over the width in all channels, with a flat top (within 5% of its maximum from `r f2(median(fuzzy_top$low))` to `r f2(median(fuzzy_top$high))` SD in `r chosen`-s windows; median of the recordings). The maximum was at smaller widths in longer windows (with *n* = 2, from `r width_at(2, min(lengths))` SD in `r min(lengths)`-s windows to `r width_at(2, chosen)` SD in `r chosen`-s and `r width_at(2, max(lengths))` SD in `r max(lengths)`-s windows) and at larger ones with larger exponents (`r width_at(1, chosen)`, `r width_at(2, chosen)` and `r width_at(3, chosen)` SD with *n* = 1, 2 and 3 in `r chosen`-s windows), the same in all conditions and references (within `r f2(max(width_spread$spread))` SD). NeuroKit2's default (*n* = 1, *w* = 0.2 SD) was near the optimum of *n* = 1 in 2-s windows only (`r width_at(1, 2)` SD). These widths were within `r f2(max(abs(width_table$Difference)))` SD of those of the first 10 participants, with which fuzzy entropy was computed. Once each exponent had its width, fuzzy entropy ordered the participants in the same way whatever the exponent (ρ = `r f2_range(c(fuzzy_rho$n12, fuzzy_rho$n23, fuzzy_rho$n13))` between *n* = 1, 2 and 3, at all lengths, in all conditions, recordings and references), and it was close to sample entropy, but not the same (ρ = `r f2_range(fuzzy_rho$sampen)`).
+Fuzzy approximate entropy had a clear maximum over the width in all channels, with a flat top (within 5% of its maximum from `r f2(median(fuzzy_top$low))` to `r f2(median(fuzzy_top$high))` SD in `r chosen`-s windows; median of the recordings). The maximum was at smaller widths in longer windows (with *n* = 2, from `r width_at(2, min(lengths))` SD in `r min(lengths)`-s windows to `r width_at(2, chosen)` SD in `r chosen`-s and `r width_at(2, max(lengths))` SD in `r max(lengths)`-s windows) and at larger ones with larger exponents (`r width_at(1, chosen)`, `r width_at(2, chosen)` and `r width_at(3, chosen)` SD with *n* = 1, 2 and 3 in `r chosen`-s windows), the same in all conditions and references (within `r f2(max(width_spread$spread))` SD). Once each exponent had its width, fuzzy entropy ordered the participants in the same way whatever the exponent (ρ = `r f2_range(c(fuzzy_rho$n12, fuzzy_rho$n23, fuzzy_rho$n13))` between *n* = 1, 2 and 3, at all lengths, in all conditions, recordings and references), and it was close to sample entropy, but not the same (ρ = `r f2_range(fuzzy_rho$sampen)`).
 
 ### Window Length
 
@@ -590,12 +602,12 @@ converged_of <- \(index) tiers$converged[tiers$Index == index]
 undefined_any <- \(index, L) counts[[paste0("Undefined_Length_", index, "_", L, "s")]] / n_windows[[paste0("Windows_", L, "s")]]
 ```
 
-`r if (undefined_optimal == 0) "With the optimal tolerance, sample, approximate and Kolmogorov entropy were defined in all windows" else paste("With the optimal tolerance, at most", pc(undefined_optimal, 1), "of the windows of sample, approximate and Kolmogorov entropy were undefined")`. Multiscale entropy, whose coarsest scale has `r 2 * params$sfreq / params$complexity$mse_scales` samples in a 2-s window, was undefined in `r pc(undefined("MSEn", min(lengths)))` of the `r min(lengths)`-s windows, `r pc(undefined("MSEn", 2))` of the 2-s windows and `r pc(undefined("MSEn", 4), 1)` of the 4-s windows, and with the rescaled tolerance, which is smaller at the coarse scales, in `r pc(undefined("MSEnR", 2))` of the 2-s, `r pc(undefined("MSEnR", 4))` of the 4-s and `r pc(undefined("MSEnR", 6), 1)` of the 6-s windows.
+Some indices require a minimum length to even be computable. `r if (undefined_optimal == 0) "With the optimal tolerance, sample, approximate and Kolmogorov entropy were defined in all windows" else paste("With the optimal tolerance, at most", pc(undefined_optimal, 1), "of the windows of sample, approximate and Kolmogorov entropy were undefined")`. Multiscale entropy, whose coarsest scale has `r 2 * params$sfreq / params$complexity$mse_scales` samples in a 2-s window, was undefined in `r pc(undefined("MSEn", min(lengths)))` of the `r min(lengths)`-s windows, `r pc(undefined("MSEn", 2))` of the 2-s windows and `r pc(undefined("MSEn", 4), 1)` of the 4-s windows, and with the rescaled tolerance, which is smaller at the coarse scales, in `r pc(undefined("MSEnR", 2))` of the 2-s, `r pc(undefined("MSEnR", 4))` of the 4-s and `r pc(undefined("MSEnR", 6), 1)` of the 6-s windows.
 
 The length of the windows shifted the values of many indices (@tbl-windows), most of which changed little after 6–8 s. Some still changed by 10% or more (of their value in `r min(lengths)`-s windows) between 6 and `r max(lengths)` s: `r and_list(late$Index[late$Late > 0])` increased (among them indices that grow with the number of points, such as the longest vertical line and the mean recurrence time of recurrence quantification analysis, RQA), and `r and_list(late$Index[late$Late < 0])` decreased. The change of sample, approximate, Kolmogorov and fuzzy entropy is not interpreted, since their tolerance (or width) is matched to the length. As the level depends on the length, the length must be the same for all signals, and reported.
 
-Yet the length changed the order of the participants less. By the criterion of convergence, `r n_from(1)` of the `r nrow(tiers)` indices had converged from `r min(lengths)` s on and `r n_from(2)` more from 2 s on (the short tier), `r n_from(4) + n_from(6) + n_from(8)` more from 4 to 8 s (the medium tier, with multiscale entropy, mostly undefined in shorter windows), and `r sum(tiers$Tier == "Long")` had not converged by 8 s (the long tier: `r and_list(in_tier("Long"))`). The indices of the long tier estimate a distribution, or the shape of one, which needs many points: of the values or of their local entropies (entropy power, entropy of entropy), of the distances between the embedded vectors (distribution entropy), of the points of the Poincaré plot (grid entropy), of the increments and of the ordinal patterns of three samples (time irreversibility, the up–down balance and the rotational asymmetry), of the power spectrum (the Wiener entropy), and of the singularities (the fluctuation and maximum of the singularity spectrum of multifractal DFA, MFDFA). Other indices of a distribution needed long windows too, but converged by 8 s (the correlation dimension, differential and cumulative residual entropy, and Fisher–Shannon information). The convergence of the long tier moved with the reference length (in the first 60 participants, it came later, or not at all, against 32-s windows), so that these indices may not converge within the 3 min of a recording. Fuzzy entropy converged from `r converged_of("FuzzyEn")` s, as sample entropy, and refined composite multiscale entropy from `r converged_of("RCMSEn")` s, earlier than multiscale entropy (`r converged_of("MSEn")` s), as fewer of its short windows were undefined (`r pc(undefined_any("RCMSEn", 2), 1)` of the 2-s windows, against `r pc(undefined_any("MSEn", 2))`).
-The reliability depended little on the length, since the total amount of data was the same (median across indices: `r f2(median(filter(chosen_only(split_half), length == min(lengths))$r))` split-half and `r f2(median(filter(chosen_only(test_retest), length == min(lengths))$r))` test–retest in `r min(lengths)`-s windows, `r f2(median(filter(chosen_only(split_half), length == max(lengths))$r))` and `r f2(median(filter(chosen_only(test_retest), length == max(lengths))$r))` in `r max(lengths)`-s windows). But some of the indices that needed long windows were less reliable in them: the test–retest reliability of `r and_list(retest_drop$Index)` was `r f2_range(retest_drop$drop)` lower in `r max(lengths)`-s than in `r min(lengths)`-s windows (distribution entropy, from `r retest_range("DistrEn", min(lengths))` to `r retest_range("DistrEn", max(lengths))`), so that in short windows they were more stable across recordings, but ranked the participants differently. Multiscale entropy, conversely, was more reliable in long windows (from `r retest_range("MSEn", min(lengths))` in `r min(lengths)`-s windows to `r retest_range("MSEn", chosen)` in `r chosen`-s windows).
+Yet the length changed the order of the participants less. By the criterion of convergence, `r n_from(1)` of the `r nrow(tiers)` indices had converged from `r min(lengths)` s on and `r n_from(2)` more from 2 s on (the short tier), `r n_from(4) + n_from(6) + n_from(8)` more from 4 to 8 s (the medium tier, with multiscale entropy, mostly undefined in shorter windows), and `r sum(tiers$Tier == "Long")` had not converged by 8 s (the long tier: `r and_list(in_tier("Long"))`). The indices of the long tier estimate a distribution, or the shape of one, which needs many points: of the values or of their local entropies (entropy power, entropy of entropy), of the distances between the embedded vectors (distribution entropy), of the points of the Poincaré plot (grid entropy), of the increments and of the ordinal patterns of three samples (time irreversibility, the up–down balance and the rotational asymmetry), of the power spectrum (the Wiener entropy), and of the singularities (the fluctuation and maximum of the singularity spectrum of multifractal DFA, MFDFA). Other indices of a distribution needed long windows too, but converged by 8 s (the correlation dimension, differential and cumulative residual entropy, and Fisher–Shannon information). The convergence of the long tier moved with the reference lengt, so that these indices may not converge within the 3 min of a recording. Fuzzy entropy converged from `r converged_of("FuzzyEn")` s, as sample entropy, and refined composite multiscale entropy from `r converged_of("RCMSEn")` s, earlier than multiscale entropy (`r converged_of("MSEn")` s), as fewer of its short windows were undefined (`r pc(undefined_any("RCMSEn", 2), 1)` of the 2-s windows, against `r pc(undefined_any("MSEn", 2))`).
+The reliability depended little on the length, since the total amount of data was the same (median across indices: `r f2(median(filter(chosen_only(split_half), length == min(lengths))$r))` split-half and `r f2(median(filter(chosen_only(test_retest), length == min(lengths))$r))` test–retest in `r min(lengths)`-s windows, `r f2(median(filter(chosen_only(split_half), length == max(lengths))$r))` and `r f2(median(filter(chosen_only(test_retest), length == max(lengths))$r))` in `r max(lengths)`-s windows). But some of the indices that needed long windows were less reliable: the test–retest reliability of `r and_list(retest_drop$Index)` was `r f2_range(retest_drop$drop)` lower in `r max(lengths)`-s than in `r min(lengths)`-s windows (distribution entropy, from `r retest_range("DistrEn", min(lengths))` to `r retest_range("DistrEn", max(lengths))`), so that in short windows they were more stable across recordings, but ranked the participants differently. Multiscale entropy, conversely, was more reliable in long windows (from `r retest_range("MSEn", min(lengths))` in `r min(lengths)`-s windows to `r retest_range("MSEn", chosen)` in `r chosen`-s windows).
 
 ```{r}
 #| label: tbl-windows
@@ -962,6 +974,10 @@ The structure was then examined in the three other combinations of condition and
 
 To examine what the communities and dimensions measure, their scores were correlated, in the main condition and reference, with features left out of the structure. These were the absolute and relative power in five frequency bands (`r band_list`; Welch's method), the parameters of the power spectrum between `r params$specparam$freq_range[[1]]` and `r params$specparam$freq_range[[2]]` Hz [@donoghue2020parameterizing], that is, the aperiodic offset and exponent, and the frequency, power and bandwidth of the largest alpha peak, and the four signal-quality features of Study 2, all averaged across channels. A linear model of the `r s3$n_spectral` spectral features (the absolute band powers and the spectral parameters) gave the share of the variance of each score that the power spectrum accounts for ($R^2$), and a model of the signal-quality features, the share that follows the quality of the signal. We then labelled each community and dimension from what its indices compute and from the markers that its score followed. These labels are a reading of the structure, made after seeing it.
 
+### Recommended Indices
+
+The recommendations name a few indices that map the structure. They were chosen on this sample only, by a rule written after Study 4 had tested the structure on another dataset, but before the chosen indices were tested there. In each community, the items whose test–retest reliability was within 0.05 of the most reliable item of the community were eligible, and the most central of them (the largest absolute network loading on the community) was chosen. When other eligible items had a loading within 0.05 of it, the one with the fewest settings was chosen among them, then the one at least twice as fast to compute, and otherwise the most central. This gave one index per community, the *full map*. The communities were then grouped in the families that fell together across the structures, and each family took the index of its communities that correlated most with its other items (the largest mean squared correlation), which gave the *minimal set*.
+
 ## Results
 
 ```{r}
@@ -1052,20 +1068,25 @@ We labelled the communities from what their indices compute (@tbl-structure). Th
 #| label: tbl-structure
 #| tbl-cap: "Communities and Higher-Order Dimensions of the Complexity Indices"
 #| apa-twocolumn: true
-#| apa-note: "The higher-order dimensions (in bold) and their lower-order communities, numbered as in Figure 5, with their proposed labels. Loading: network loading of the score of the community on its dimension. Strongest marker: the spectral or signal-quality feature that the score correlates most with (Pearson's r). R²: share of the variance of the score explained by a linear model of the ten spectral features (the absolute band powers and the spectral parameters), and of the four signal-quality features. Stability: mean item stability of its items (at the higher order for the dimensions)."
+#| apa-note: "The higher-order dimensions (in bold) and their lower-order communities, numbered as in Figure 5, with their proposed labels. Loading: network loading of the score of the community on its dimension. Strongest marker: the spectral or signal-quality feature that the score correlates most with (Pearson's r). R²: share of the variance of the score explained by a linear model of the ten spectral features (the absolute band powers and the spectral parameters), and of the four signal-quality features. Stability: mean item stability of its items (at the higher order for the dimensions). Recommended: the index chosen for the community (the full map); in bold, the indices of the minimal set (one per family)."
 
 marker <- \(name, r) sprintf("%s (%s)", name, signed(r))
+recommended_of <- s3$recommended |>
+  transmute(community = as.character(community), Recommended = Index, minimal)
 structure_table <- bind_rows(
   transmute(s3$higher, dimension, row = 0, Community = paste0("H", dimension, ": ", Label), Loading = "", Marker = marker(Marker, r), Spectral, Quality, Stability),
-  transmute(mutate(s3$communities, row = row_number()), dimension, row, Community = paste0(community, ". ", Label), Loading = signed(loading), Marker = marker(Marker, r), Spectral, Quality, Stability)
+  transmute(mutate(s3$communities, row = row_number()), dimension, row, community = as.character(community), Community = paste0(community, ". ", Label), Loading = signed(loading), Marker = marker(Marker, r), Spectral, Quality, Stability)
 ) |>
+  left_join(recommended_of, by = "community") |>
+  mutate(Recommended = coalesce(Recommended, "")) |>
   arrange(match(dimension, s3$higher$dimension), row)
 
 structure_table |>
-  select(Community, Loading, `Strongest marker (r)` = Marker, `R² (spectrum)` = Spectral, `R² (quality)` = Quality, Stability) |>
-  tinytable::tt(theme = "empty", width = c(0.32, 0.08, 0.27, 0.12, 0.11, 0.10)) |>
+  select(Community, Loading, `Strongest marker (r)` = Marker, `R² (spectrum)` = Spectral, `R² (quality)` = Quality, Stability, Recommended) |>
+  tinytable::tt(theme = "empty", width = c(0.27, 0.07, 0.24, 0.10, 0.09, 0.09, 0.14)) |>
   tinytable::style_tt(fontsize = 0.8) |>
   tinytable::style_tt(i = which(structure_table$row == 0), bold = TRUE) |>
+  tinytable::style_tt(i = which(structure_table$minimal %in% TRUE), j = 7, bold = TRUE) |>
   tinytable::format_tt(j = 4:6, digits = 2, num_fmt = "decimal", num_zero = TRUE) |>
   tinytable::format_tt(escape = TRUE)
 ```
@@ -1079,6 +1100,24 @@ Most of the structure was that of the power spectrum. The `r s3$n_spectral` spec
 With the eyes open and with the linked mastoids, the hierarchical EGA found `r range_of(others[["Dimensions (lower)"]])` communities and `r range_of(others[["Dimensions (higher)"]])` higher-order dimensions. Their communities agreed moderately with the main ones (adjusted Rand index `r f2_range(others[["Agreement (lower)"]])`), and their dimensions less (`r f2_range(others[["Agreement (higher)"]])`). In each of them, `r range_of(others[["Different loadings"]])` of the `r s3$n_kept` loadings differed from the main ones (largest differences `r f2_range(others[["Largest difference"]])`); with `r s3$n` participants and paired data, the test detects small differences. The correlations between all the features were nonetheless alike with the two references (correlation between the two matrices: `r f2_range(similarity)`). With all `r s3$n_all` participants, `r s3$sensitivity$n_pairs` pairs of indices were redundant`r if (length(s3$sensitivity$pairs_all_only) > 0) paste0(" (", and_list(str_replace_all(s3$sensitivity$pairs_all_only, " – ", "–")), " in addition)") else ""`, and the `r s3$sensitivity$n_kept` items formed `r s3$sensitivity$ega$Dimensions[1]` communities and `r s3$sensitivity$ega$Dimensions[2]` higher-order dimensions, whose agreement with the main ones was `r f2(s3$sensitivity$agreement[["lower"]])` for the communities and `r f2(s3$sensitivity$agreement[["higher"]])` for the dimensions.
 
 Across these five structures, what recurred was not the three dimensions but smaller families of communities. The communities of roughness, persistence, recurrence duration, recurrence times and slowness shared a dimension in all of them, as did those of pattern diversity and unfolding, and the two communities of posterior ordinal entropies, which were never in the dimension of either of the first two families. The other communities moved between dimensions with the condition, the reference or the sample.
+
+### Recommended Indices
+
+```{r}
+#| label: results-recommended
+
+# The families of the minimal set (those of the interpretation in analysis/3_structure.qmd): their communities, and
+# the index chosen for each
+family_order <- c("Aperiodic", "Embedding diversity", "Alpha rhythmicity", "Increments", "Unpredictability", "Temporal asymmetry")
+region_first <- \(x) str_replace(x, "^(.*) \\((frontal|posterior)\\)$", "\\2 \\1") # "CPEn (posterior)" -> "posterior CPEn"
+family_members <- s3$recommended |>
+  summarise(communities = and_list(tolower(Label)), minimal = region_first(Index[minimal]), .by = Family) |>
+  arrange(match(Family, family_order))
+stopifnot(setequal(family_members$Family, family_order), nrow(family_members) == sum(s3$recommended$minimal))
+grouped <- filter(family_members, Family != "Temporal asymmetry")
+```
+
+The full map had `r nrow(s3$recommended)` indices, one per community (@tbl-structure). For the minimal set, the communities were grouped in the `r nrow(grouped)` families that fell together most often across the five structures: `r and_list(sprintf("%s (%s)", tolower(grouped$Family), grouped$communities))`, the last two less consistently. Temporal asymmetry, in none of them, was a group of its own. The minimal set was `r and_list(sprintf("%s (%s)", family_members$minimal, tolower(family_members$Family)))`.
 
 ## Discussion
 
@@ -1177,6 +1216,161 @@ Notes for Study 3 (2026-11-28; drafted from analysis/3_structure.qmd, to be read
   entropies there, were here in the dimensions of the posterior and of the frontal ordinal
   entropies, respectively.
 -->
+
+# Study 4: Replication on an Independent Dataset
+
+Studies 1 to 3 were run on one dataset, recorded in one laboratory with one type of amplifier, in adults aged 20 to 70. Study 4 tests whether their findings hold in another dataset, PREDICT (see *Dataset*), recorded in another laboratory and in younger adults, with every choice of Studies 1 to 3 applied unchanged: nothing was estimated, chosen or tuned again on it. Its tests, and what counts as a replication, were written and confirmed before the dataset was processed, except those of the recommended indices, which were added after the others had been seen. As the recommendations rest first on the structure of the indices and then on their parameters, the results are reported in that order.
+
+## Method
+
+### Data
+
+PREDICT has the eyes closed only. The structure used the day-0 recordings, as Study 3 used those before the battery, and day 2 gave the test–retest reliability. The means across channels took the `r r4$n_channels` channels that the two datasets share (all those of Study 3 but `r and_list(r4$channels_missing)`), so that the posterior region had `r r4$region_n[["Posterior"]]` channels rather than 19. Each test compared PREDICT with the same rule applied to the Dortmund recordings with the eyes closed: those of the calibration sample for the tests of Studies 1 and 2, and those of the structure sample for the tests of Study 3.
+
+### Structure
+
+The structure was estimated on the `r s3$n_kept` items of Study 3 (its redundancy step was not run again), with the bootstrapped hierarchical EGA of Study 3, in the main condition and reference (eyes closed, CSD). It was compared with the structure of Study 3 by the adjusted Rand index of their communities and of their dimensions. As this agreement depends on the size of the sample, it was compared with that of 100 subsamples of the structure sample of PREDICT's size (`r r4$n_day0` participants, drawn without replacement): the structure replicated when PREDICT's agreement was not below the 2.5% quantile of the subsamples'. The three families of communities that shared a dimension in all the structures of Study 3 replicated when their communities (those of Study 3, identified by their items) shared a dimension in PREDICT, and the posterior ordinal entropies were in another dimension than the two other families. The same was done with the linked mastoids (without bootstrap, as in the invariance step of Study 3). The share of the variance of the scores of PREDICT's communities and dimensions explained by the spectral features was compared with that of Study 3.
+
+### Recommended Indices
+
+The recommendations name indices, which no rule had chosen before PREDICT was processed. After the tests above had been seen, we chose them on the structure sample of Study 3 only (see *Recommended Indices* in Study 3), and tested them on PREDICT with three tests that do not depend on the communities being found again, each against the same 100 subsamples. *Coverage* is how much of the other items the recommended indices explain: the median, across the items that are not recommended, of the adjusted $R^2$ of a linear model of the recommended indices. *Distinctness* is whether they relate to each other as in Study 3: the correlation between their correlations in PREDICT and in the structure sample. *Representativeness* is whether each still stands for its community (or family): its correlation with the mean of the other items of the community, each standardized and reversed when it correlated negatively with the index in Study 3.
+
+### Parameters, Tiers, Scalp Locations and References
+
+Rules 1 to 7 were applied as in Studies 1 and 2. The parameters replicated when they were those of the tiers: a delay within one sample of 7 samples, the same dimensions, and tolerances and a width of fuzzy entropy within 0.05 SD of those of the tiers. The tier of an index replicated when the index had converged by the length of its tier. For the scalp locations, three results of Study 2 were tested: that the median disattenuated correlation between the frontal and posterior values is lower with the CSD than with the other references; that the indices below 0.50 are those below 0.50 in Study 2 with the eyes closed (Cohen's κ); and that the indices whose frontal and posterior values correlated negatively do so again. For the references, two: that the mastoid values agree with the CSD values about as much as the CSD values agree with themselves on retest (medians within 0.10), are about as reliable (within 0.05) and follow the signal quality no more (at most 0.10 more); and that the indices the mastoids measured less well in Study 2 fail these criteria more often than the others.
+
+## Results
+
+```{r}
+#| label: results-replication
+
+agree <- \(ref, level) r4$agreement[[ref]][[level]]
+bench <- \(ref, level, column) r4$benchmark[[column]][r4$benchmark$reference == ref & r4$benchmark$level == level]
+ega4 <- \(level, column) r4$ega[[column]][r4$ega$Level == level]
+share <- \(ref, family) r4$family_share[[family]][r4$family_share$reference == ref]
+# The higher-order dimension in PREDICT (CSD) of each community of Study 3: that of most of its items
+dims_predict <- tibble(community = as.character(s3$items$community), dimension = unname(r4$membership$csd$higher[s3$items$index])) |>
+  filter(!is.na(dimension)) |>
+  count(community, dimension) |>
+  slice_max(n, by = community, with_ties = FALSE) |>
+  with(set_names(dimension, community))
+dim_of <- \(label) dims_predict[[as.character(community(label)$community)]]
+intact <- filter(r4$split, parts == 1)
+most_split <- slice_max(r4$split, parts, n = 3, with_ties = FALSE)
+spectral4 <- r4$spectral$lower
+rec <- \(ref, set, column) r4$tests_recommended[[column]][r4$tests_recommended$reference == ref & r4$tests_recommended$set == set]
+nice4 <- \(i) region_first(r4$recommended$Index[match(i, r4$recommended$index)])
+represent_full <- filter(r4$represent, reference == "csd", set == "Full map")
+represent_min <- filter(r4$represent, reference == "csd", set == "Minimal set")
+represent_failed <- filter(represent_full, !ok)
+loose <- filter(represent_failed, structure < 0.5) # Communities whose index already stood loosely for them in Study 3
+close_failed <- filter(represent_failed, structure >= 0.5)
+plateau4 <- filter(r4$plateau, Length %in% c(2, 8, 16))
+rule8 <- r4$rule8
+tolerance8 <- filter(rule8, str_detect(Parameter, "Tolerance"))
+width8 <- filter(rule8, str_detect(Parameter, "fuzzy"))
+graded <- filter(r4$tiers, Tier != "Long")
+not_converged <- filter(graded, !Replicates)
+moved <- filter(r4$tiers, as.character(Tier_predict) != as.character(Tier))
+shorter <- sum(as.integer(moved$Tier_predict) < as.integer(moved$Tier))
+rel4 <- \(type, dataset) r4$reliability_medians[[dataset]][r4$reliability_medians$Type == type]
+m10 <- \(dataset, ref, column = "disattenuated") with(r4$rule10$medians, get(column)[Dataset == dataset & reference == ref])
+m11 <- \(dataset, ref, column) with(r4$rule11$medians, get(column)[Dataset == dataset & reference == ref])
+not_negative <- filter(r4$rule10$csd, Index %in% setdiff(r4$rule10$negative, r4$rule10$negative_again))
+
+# The statements written by hand below hold for these results: check them, and the prose, if they change
+stopifnot(
+  !r4$tests12$csd[["lower"]], r4$tests12$csd[["higher"]], all(r4$tests12$mastoids), r4$reproduced > 1 - 1e-9,
+  identical(unname(r4$families$csd), c(FALSE, FALSE, TRUE)), all(r4$families$mastoids),
+  # The aperiodic family: all its communities but slowness share a dimension; pattern diversity and unfolding are apart
+  n_distinct(map_chr(setdiff(aperiodic, "Slowness"), dim_of)) == 1, dim_of("Slowness") != dim_of("Roughness"),
+  dim_of("Pattern diversity") != dim_of("Unfolding"),
+  # Two of the most split communities were among the least tied to their dimension in Study 3
+  sum(most_split$Label %in% weak$Label) >= 2,
+  # The recommended indices: coverage replicates in all four tests; distinctness in all but the full map with the mastoids
+  all(r4$tests_recommended$coverage_ok),
+  identical(filter(r4$tests_recommended, !distinctness_ok)[c("reference", "set")], tibble(reference = "mastoids", set = "Full map")),
+  nrow(loose) == 1, all(r4$rule8$Replicates), all(abs(as.integer(moved$Tier_predict) - as.integer(moved$Tier)) == 1),
+  r4$rule10$test_a, !r4$rule10$test_c, all(r4$rule11$tests), !r4$rule11$test_b,
+  rel4("Test–retest", "PREDICT") < rel4("Test–retest", "Dortmund")
+)
+```
+
+### Structure
+
+With the CSD, the `r s3$n_kept` items of Study 3 formed `r ega4("Lower", "Dimensions")` communities and `r ega4("Higher", "Dimensions")` higher-order dimensions in PREDICT (Study 3: `r ega("Lower", "Dimensions")` and `r ega("Higher", "Dimensions")`). The communities were less stable than in Study 3: the bootstrap found `r ega4("Lower", "Bootstrap")` of them, the empirical number in `r pc(ega4("Lower", "Frequency"))` of the samples, and an item fell in its own community in `r pc(ega4("Lower", "Item stability"))` of the samples on average. Their agreement with the communities of Study 3 (adjusted Rand index `r f2(agree("csd", "lower"))`) was below the 2.5% quantile of the subsamples of the structure sample (`r f2(bench("csd", "lower", "q"))`; median `r f2(bench("csd", "lower", "median"))`; @fig-replication), so that the communities did not replicate. PREDICT split several communities of Study 3: `r nrow(intact)` of the `r nrow(r4$split)` kept all their items together (`r and_list(tolower(intact$Label))`), while `r and_list(sprintf("%s (%d items in %d communities)", tolower(most_split$Label), most_split$n, most_split$parts))` were split the most. The higher-order dimensions agreed with those of Study 3 (`r f2(agree("csd", "higher"))`) as much as in the subsamples (2.5% quantile `r f2(bench("csd", "higher", "q"))`; median `r f2(bench("csd", "higher", "median"))`). Of the three families, the posterior ordinal entropies held, in another dimension than the two other families. The aperiodic family did not, as slowness fell in another dimension than its four other communities (the family did not hold in `r pc(1 - share("csd", "Smoothness"))` of the subsamples either), and neither did pattern diversity with unfolding, which held in `r pc(share("csd", "Pattern diversity and unfolding"))` of the subsamples.
+
+With the linked mastoids, the structure replicated: the agreement of its communities with those of Study 3 was `r f2(agree("mastoids", "lower"))` (2.5% quantile of the subsamples with the mastoids `r f2(bench("mastoids", "lower", "q"))`), that of its dimensions `r f2(agree("mastoids", "higher"))` (`r f2(bench("mastoids", "higher", "q"))`), and the three families held. The CSD and mastoid structures of PREDICT agreed with each other (`r f2(r4$between[["lower"]])` for the communities, `r f2(r4$between[["higher"]])` for the dimensions) about as much as in the subsamples (medians `r f2(bench("between", "lower", "median"))` and `r f2(bench("between", "higher", "median"))`). As in Study 3, the structure was mostly that of the power spectrum: the spectral features explained more than half of the variance of the scores of `r sum(spectral4 > 0.5)` of PREDICT's `r length(spectral4)` communities (median $R^2$ = `r f2(median(spectral4))`), and `r f2_range(r4$spectral$higher)` of that of its dimensions.
+
+```{r}
+#| label: fig-replication
+#| fig-cap: "Replication of the Structure and of the Recommended Indices"
+#| apa-twocolumn: true
+#| apa-note: "The structure of the complexity indices and the recommended indices in PREDICT (day 0, eyes closed; red lines), against 100 subsamples of the structure sample of Study 3 of the same size (histograms; dashed lines: their 2.5% quantile, the threshold of a replication), with the CSD (top) and the linked mastoids (bottom). Agreement: adjusted Rand index of the communities and of the higher-order dimensions with those of Study 3. Coverage: median adjusted R² of the other items explained by the recommended indices, the full map (one per community) or the minimal set (one per family). Distinctness: correlation between the correlations of the recommended indices with each other and those in the structure sample."
+#| out-width: 100%
+
+knitr::include_graphics("figures/replication.pdf") # Made by analysis/4_replication.qmd (Paper Figures), which shows it too
+```
+
+### Recommended Indices
+
+The recommended indices covered the other items in PREDICT as well as in Study 3. With the CSD, the full map explained a median of `r pc(rec("csd", "Full map", "coverage"))` of the variance of the other items (adjusted $R^2$; Study 3: `r pc(rec("csd", "Full map", "coverage_structure"))`; 2.5% quantile of the subsamples: `r pc(rec("csd", "Full map", "coverage_q"))`), and the minimal set of `r nrow(represent_min)` indices `r pc(rec("csd", "Minimal set", "coverage"))` (`r pc(rec("csd", "Minimal set", "coverage_structure"))`; `r pc(rec("csd", "Minimal set", "coverage_q"))`). With the linked mastoids, they explained `r pc(rec("mastoids", "Full map", "coverage"))` and `r pc(rec("mastoids", "Minimal set", "coverage"))`. Their correlations with each other were those of Study 3 (correlation between the two sets of correlations: `r f2_range(r4$tests_recommended$distinctness)`), within the range of the subsamples but for the full map with the mastoids (`r sprintf("%.3f", rec("mastoids", "Full map", "distinctness"))`, against a 2.5% quantile of `r sprintf("%.3f", rec("mastoids", "Full map", "distinctness_q"))`), as all the subsamples were close to 1. Most of them still stood for their community: `r sum(represent_full$ok)` of the `r nrow(represent_full)` indices of the full map correlated with the other items of their community as much as in the subsamples. Of the others, `r and_list(sprintf("%s, which already stood loosely for its community in Study 3 (*r* = %s), fell to %s", nice4(loose$index), f2(loose$structure), f2(loose$predict)))`, and the `r nrow(close_failed)` others (`r and_list(nice4(close_failed$index))`) were within `r f2(max(close_failed$structure - close_failed$predict))` of their value in Study 3. In the minimal set, `r sum(represent_min$ok)` of the `r nrow(represent_min)` indices stood for their family as much as in the subsamples`r if (any(!represent_min$ok)) paste0(", and ", and_list(sprintf("%s (%.3f, against at least %.3f)", nice4(represent_min$index[!represent_min$ok]), represent_min$predict[!represent_min$ok], represent_min$q[!represent_min$ok])), " just below") else ""`.
+
+### Parameters and Tiers
+
+Rules 1 to 3b gave the parameters of the tiers on PREDICT (@tbl-replication): the same tolerances (`r and_list(tolerance8$PREDICT)` SD at `r and_list(tolerance8$Length)` s), the same dimensions (*m* = `r and_list(plateau4$m_predict)`, the start of the plateau in `r pc_range(plateau4$share_predict)` of the channels), and a width of fuzzy entropy of `r width8$PREDICT` SD (`r width8$Fixed` SD in Study 1). The median delay was `r unique(r4$delay_samples)` samples (`r unique(r4$delay_samples) * ms` ms) at the three lengths, against `r params$embedding$dimension_delay` (`r params$embedding$dimension_delay * ms` ms), within the sample that the rule allows. Of the `r nrow(graded)` indices of the short and medium tiers, `r sum(graded$Replicates)` had converged by the length of their tier. The `r nrow(not_converged)` others were just below the threshold (lower bounds `r f2_range(not_converged$lower)`; point estimates `r f2_range(not_converged$r)`). By rule 5, `r nrow(moved)` indices would have changed tier, each to an adjacent one, `r shorter` to a shorter and `r nrow(moved) - shorter` to a longer one. At the length of their tier, the split-half reliability of the indices was the same as in Study 1 (median `r f2(rel4("Split-half", "PREDICT"))`, against `r f2(rel4("Split-half", "Dortmund"))` with the eyes closed), and the test–retest reliability lower (`r f2(rel4("Test–retest", "PREDICT"))`, against `r f2(rel4("Test–retest", "Dortmund"))`), over 2 days rather than 2 h.
+
+### Scalp Locations and References
+
+As in Study 2, the frontal and posterior values of the indices agreed less with the CSD (median disattenuated correlation `r f2(m10("PREDICT", "csd"))`) than with the linked mastoids (`r f2(m10("PREDICT", "mastoids"))`) and the average reference (`r f2(m10("PREDICT", "average"))`). With the CSD, `r r4$rule10$below_predict` indices were below 0.50 (`r r4$rule10$below_dortmund` in Study 2 with the eyes closed; κ = `r f2(r4$rule10$kappa)`), among which `r length(r4$rule10$regional_again)` of the `r length(r4$rule10$regional)` regional indices (all but `r and_list(setdiff(r4$rule10$regional, r4$rule10$regional_again))`). Of the `r length(r4$rule10$negative)` indices whose frontal and posterior values correlated negatively in Study 2, only `r length(r4$rule10$negative_again)` did so again (`r and_list(r4$rule10$negative_again)`), while the others correlated close to zero (`r f2_range(not_negative$r)`). The linked mastoids again measured something different from the CSD rather than measuring worse: their values correlated with the CSD values at `r f2(m11("PREDICT", "mastoids", "agreement"))` (median across indices), about as much as the CSD values with themselves across days (`r f2(m11("PREDICT", "csd", "reliability"))`), they were as reliable (`r f2(m11("PREDICT", "mastoids", "reliability"))`, against `r f2(m11("PREDICT", "csd", "reliability"))`), and they followed the signal quality no more (`r f2(m11("PREDICT", "mastoids", "noise"))`, against `r f2(m11("PREDICT", "csd", "noise"))`). However, the indices that the mastoids measured less well in Study 2 did not do so more often in PREDICT (`r pc(r4$rule11$share_worse[["worse_group"]])` of them failed the reliability or signal-quality criterion, against `r pc(r4$rule11$share_worse[["others"]])` of the others).
+
+```{r}
+#| label: tbl-replication
+#| tbl-cap: "Tests of the Replication"
+#| apa-twocolumn: true
+#| apa-note: "The tests of Study 4, written before PREDICT was processed, but those of the recommended indices (in italics), added after the others had been seen. Study 1–3: the parameters of the tiers, the counts of Studies 1 to 3 (eyes closed), or, for the structure and the recommended indices, the threshold of a replication (the 2.5% quantile of 100 subsamples of the structure sample of PREDICT's size). Replicates: by the criterion of the test, or the number of indices that met it."
+
+parameter_rows <- rule8 |>
+  summarise(
+    Test = paste0(str_remove_all(first(Parameter), "\\*"), ", ", paste(Length, collapse = ", "), " s"),
+    Study = paste(Fixed, collapse = ", "), PREDICT = paste(str_remove(PREDICT, " \\(.*"), collapse = ", "),
+    Replicates = if_else(all(Replicates), "Yes", "No"), .by = Parameter
+  ) |>
+  select(-Parameter)
+other_rows <- r4$summary |>
+  filter(Rule != "8") |>
+  transmute(Test = str_remove(Test, "^\\([a-c]\\) "), Study = Dortmund, PREDICT, Replicates)
+recommended_rows <- r4$tests_recommended |>
+  filter(reference == "csd") |>
+  left_join(filter(r4$represent_count, reference == "csd"), by = c("reference", "set")) |>
+  reframe(
+    Test = paste0(c("Coverage, ", "Distinctness, ", "Representativeness, "), tolower(set), " (CSD)"),
+    Study = c(paste("≥", f2(coverage_q)), paste("≥", f2(distinctness_q)), "–"),
+    PREDICT = c(f2(coverage), f2(distinctness), "–"),
+    Replicates = c(if_else(coverage_ok, "Yes", "No"), if_else(distinctness_ok, "Yes", "No"), sprintf("%d of %d", ok, n)),
+    .by = set
+  ) |>
+  select(-set)
+replication_table <- bind_rows(parameter_rows, other_rows, recommended_rows) |>
+  mutate(Test = str_replace_all(Test, c("_" = " ", "Agreement with Study 3" = "Agreement")))
+
+replication_table |>
+  select(Test, `Studies 1–3` = Study, PREDICT, Replicates) |>
+  tinytable::tt(theme = "empty", width = c(0.46, 0.20, 0.20, 0.14)) |>
+  tinytable::style_tt(fontsize = 0.8) |>
+  tinytable::style_tt(i = nrow(parameter_rows) + nrow(other_rows) + seq_len(nrow(recommended_rows)), j = 1, italic = TRUE) |>
+  tinytable::format_tt(escape = TRUE)
+```
+
+## Discussion
+
+Study 4 tested the findings of Studies 1 to 3 on another dataset, recorded in another laboratory, with another amplifier and in younger adults, with nothing estimated or tuned again. What the recommendations rest on held. The parameters of the tiers were the same, the indices that the recommendations name explained the other indices as well as in the original data and kept their relations with each other, and the structure replicated at the level of its higher-order dimensions and, with the linked mastoids, of its communities. What did not hold were finer results: the partition of the indices into communities with the CSD, two of the three families, the sign of some correlations between frontal and posterior values, and which indices the mastoids measure less well.
+
+The partition into communities was the least robust part of the structure. With the CSD, PREDICT's communities were unstable within PREDICT itself (its own bootstrap rarely found their number), and the communities it split most included two of those least tied to their dimension in Study 3 (`r and_list(tolower(intersect(most_split$Label, weak$Label)))`). The indices kept their relations nonetheless: the indices chosen for the communities still explained most of the variance of the others, as much as in Study 3, so that the same handful of indices maps the same space even where the boundaries between communities move. We therefore take the recommended indices, rather than the exact communities or families, as what transfers to another dataset: a study that computes the minimal set, or the full map, covers most of what the other indices measure.
+
+The parameters replicated exactly, in recordings made with another amplifier, at another sampling rate, and in a population about 20 years younger, which supports fixing them for the population rather than per signal. The tiers replicated for most indices. Those that would have changed tier were close to the threshold in one dataset or the other, and moved by one tier only, so that the tiers are a coarse grouping, and for the indices that converged later in PREDICT, a longer window is the safer choice. For the scalp locations, the regional indices of Study 2 were regional again, but only some of the negative correlations between frontal and posterior values recurred: those of the time irreversibility and of the up–down balance, whose sign depends on the polarity of the sources (see the Discussion of Study 3), and that of cumulative residual entropy. For the references, the reading of Study 2 held, the linked mastoids measuring something different from the CSD rather than measuring worse, but the list of the indices that the mastoids measure less well did not, so that it should not be taken as specific to these indices.
+
+This replication has limits. PREDICT has the eyes closed only, so that the eyes-open results of Studies 1 to 3 were not tested. Its retest was 2 days later, after an injection that made the jaw muscle sore, which may lower the reliability of the indices in the temporal channels and affect the tests that use it. The tests of the recommended indices were added after the other results had been seen. Their indices were chosen on the data of Study 3 only, but the rule that chose them was adjusted once, after its first choice was seen and before the indices were tested on PREDICT, to break ties by time only when one index is at least twice as fast, as in the redundancy step. Finally, one other dataset is a first test of generality, not a proof of it.
 
 # General Discussion
 

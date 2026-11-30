@@ -1,0 +1,1231 @@
+---
+title: "ComplexityEEG"
+subtitle: "4. Replication"
+format:
+  html:
+    toc: true
+    code-fold: show
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Aim
+
+Do the findings of Studies 1–3, on the Dortmund Vital Study, hold on an independent dataset? This report is Study 4 of the paper. It applies everything that the three other reports decided ([parameters](1_parameters.html), [scalp locations](2_location.html), [structure](3_structure.html)) to PREDICT ([ds005486](https://openneuro.org/datasets/ds005486)), unchanged: nothing is estimated, chosen or tuned again on PREDICT. The tests, and what counts as a replication, were written and confirmed before PREDICT was processed ([`rules.md`](rules.md), *Study 4*, rules 8–12). Each result is reported whatever it is. PREDICT has no eyes-open recordings, so each test compares PREDICT with the result of the same rule on the Dortmund recordings with the eyes closed.
+
+The sections follow the rules: the [parameters](#parameters) of the indices (rule 8), their [tiers](#tiers) (rule 9), [whole-scalp or regional values](#regions) (rule 10), the [references](#references) (rule 11) and the [structure](#structure) of the indices (rule 12). The [indices the paper recommends](#recommended) are then tested by rules added after these results were seen (rules 13 and 14). A [summary](#summary) lists all the tests.
+
+## Setup
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(easystats)
+library(EGAnet)
+source("tiers.R") # The rules of rules.md, shared with the other reports and the paper
+
+options(knitr.kable.NA = "")
+
+# The fix of EGAnet's hierEGA() of 3_structure.qmd: in a hierarchical EGA, the items that the lower order
+# leaves without a community get a score column "NA" of NaN, which hierEGA() passes to the higher order,
+# where it fails. The column is dropped before the higher order. Assigned in EGAnet's namespace, so that
+# bootEGA() uses it; the empirical structures, without such items, are unchanged
+patched_hierEGA <- EGAnet::hierEGA
+statements <- as.list(body(patched_hierEGA))
+at <- which(map_lgl(statements, \(s) identical(deparse(s)[1], "if (lower_order_result$n.dim == 1) {")))
+stopifnot(length(at) == 1) # Check the patch again if EGAnet changes
+body(patched_hierEGA) <- as.call(append(statements, quote(
+  if (any(colnames(score_estimates) == "NA")) score_estimates <- score_estimates[, colnames(score_estimates) != "NA", drop = FALSE]
+), after = at - 1))
+assignInNamespace("hierEGA", patched_hierEGA, "EGAnet")
+hierEGA <- patched_hierEGA
+
+# Parallel map for the subsamples of the benchmark (as in 3_structure.qmd): the random draws are made
+# beforehand in the main process, so that the results are those of a serial loop
+n_cores <- max(1, parallel::detectCores() - 2)
+par_map <- function(x, f, export = character()) {
+  cl <- parallel::makeCluster(n_cores)
+  on.exit(parallel::stopCluster(cl))
+  parallel::clusterEvalQ(cl, {
+    library(EGAnet)
+    library(purrr)
+  })
+  parallel::clusterExport(cl, export, envir = parent.frame())
+  parallel::parLapply(cl, x, f)
+}
+
+f2 <- \(x) sprintf("%.2f", x) |> str_replace("^-", "−")
+pct <- \(x) paste0(round(100 * x), "%")
+and_list <- \(x) if (length(x) < 2) paste(x) else paste0(paste(x[-length(x)], collapse = ", "), " and ", x[length(x)])
+yes_no <- \(x) if_else(x, "Yes", "No")
+references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
+```
+
+## Data
+
+PREDICT was a study of the sensitivity to pain, at one site (Neuroscience Research Australia, Sydney), of healthy adults aged 18–44 without chronic pain. It has 5 min of rest with the eyes closed, recorded with 63 channels (Brain Products actiCAP slim, at 5 or 25 kHz) and the online reference at FCz, added back as in Dortmund. Its recordings were preprocessed and their features computed by [`make_features.py`](make_features.py), with the parameters of Studies 1–3 (`PARAMS`), on 2026-11-29 and 30 ([`rules.md`](rules.md), *Study 4 > Data*):
+
+- **Recordings.** Day 0 is the main recording, the analogue of the recordings before the battery in Dortmund (`pre`). Day 2 gives the test–retest reliability, the analogue of the recordings after the battery (`post`), but 2 days apart rather than 2 h, and with a sore jaw muscle: nerve growth factor is injected into the right masseter at the end of the day-0 session.
+- **Segment.** The rest is between two markers, after a calibration (eye movements, jaw clench). Its first 184 s are read, and the preprocessing keeps 180 s, as in Dortmund, so that a recording has the same number of windows.
+- **Features.** All the features of the calibration run (the indices and their parameters by length, fuzzy entropy and RCMSEn), the tier features in all channels, and the spectral, signal-quality and embedding features.
+
+```{r}
+#| label: data
+
+predict_dir <- "../data/features/ds005486"
+predict_csv <- file.path(predict_dir, "features.csv")
+predict_columns <- names(data.table::fread(predict_csv, nrows = 0))
+params <- jsonlite::read_json(file.path(predict_dir, "params.json"))
+# The parameters of Studies 1-3 (PARAMS), plus how to load PREDICT's files (DATASETS of make_features.py)
+stopifnot(identical(params[setdiff(names(params), "dataset")], jsonlite::read_json("../data/features/ds005385_study3/params.json")))
+
+# PREDICT has one condition (the eyes closed) and two recordings, named as in Dortmund: day 0 (pre) and day 2 (post)
+predict_ids <- c("participant_id", "session", "task", "reference", "channel")
+as_dortmund <- \(d) mutate(d, task = "EyesClosed", acquisition = if_else(as.integer(session) == 0, "pre", "post"), .after = task) |> select(-session)
+fuzzy_name <- \(x) str_replace(x, "^Length_FuzzyEn_n2_", "Length_FuzzyEn_") # Fuzzy entropy with n = 2 is the index
+read_predict <- function(columns) { # The columns, by their names after fuzzy_name()
+  data.table::fread(predict_csv, select = c(predict_ids, predict_columns[fuzzy_name(predict_columns) %in% columns])) |>
+    as_tibble() |>
+    as_dortmund() |>
+    rename_with(fuzzy_name)
+}
+
+# The calibration sample of Dortmund (Studies 1 and 2): its main run, and fuzzy entropy and RCMSEn (a run of their own)
+dortmund_ids <- c("participant_id", "task", "acquisition", "reference", "channel")
+dortmund_csv <- "../data/features/ds005385/features.csv"
+dortmund_columns <- names(data.table::fread(dortmund_csv, nrows = 0))
+fuzzy_csv <- "../data/features/ds005385_fuzzy/features.csv"
+fuzzy_columns <- names(data.table::fread(fuzzy_csv, nrows = 0))
+read_dortmund <- function(columns) {
+  main <- data.table::fread(dortmund_csv, select = c(dortmund_ids, intersect(columns, dortmund_columns))) |> as_tibble()
+  from_fuzzy <- fuzzy_columns[fuzzy_name(fuzzy_columns) %in% setdiff(columns, dortmund_columns)]
+  if (length(from_fuzzy) == 0) return(main)
+  fuzzy <- data.table::fread(fuzzy_csv, select = c(dortmund_ids, from_fuzzy)) |>
+    as_tibble() |>
+    rename_with(fuzzy_name)
+  left_join(main, fuzzy, by = dortmund_ids)
+}
+
+# The recordings
+qc <- read.csv(file.path(predict_dir, "qc.csv")) |>
+  as_dortmund() |>
+  mutate(excluded = !is.na(error) & nzchar(error))
+kept <- filter(qc, !excluded)
+day0 <- kept$participant_id[kept$acquisition == "pre"]
+day2 <- kept$participant_id[kept$acquisition == "post"]
+qc_dortmund <- read.csv("../data/features/ds005385_study3/qc.csv") |> filter(task == "EyesClosed")
+
+# The channels: those present for all references in both datasets (Dortmund's 63 but PO9 and PO10, which
+# PREDICT does not have; PREDICT's AFz, which Dortmund does not have, is left out)
+present_for_all <- \(d) d |>
+  distinct(reference, channel) |>
+  count(channel) |>
+  filter(n == n_distinct(d$reference)) |>
+  pull(channel)
+channels_predict <- present_for_all(read_predict(character()))
+tiers_csv <- "../data/features/ds005385_tiers/features.csv" # The tier features of the calibration sample (Study 2)
+tiers_ids <- data.table::fread(tiers_csv, select = c("participant_id", "reference", "channel"))
+channels_dortmund <- present_for_all(tiers_ids)
+calibration_ids <- unique(tiers_ids$participant_id)
+channels <- intersect(channels_dortmund, channels_predict)
+channels_1020 <- unlist(params$by_length$channels)
+stopifnot(all(channels_1020 %in% channels))
+region_n <- table(channel_region(channels))
+```
+
+PREDICT has `r nrow(qc)` recordings: `r sum(qc$acquisition == "pre")` of day 0 and `r sum(qc$acquisition == "post")` of day 2. `r and_list(paste(qc$participant_id[qc$excluded], if_else(qc$acquisition[qc$excluded] == "pre", "day 0", "day 2")))` `r if (sum(qc$excluded) == 1) "is" else "are"` excluded (`r and_list(unique(str_remove_all(qc$error[qc$excluded], "^ValueError\\('|'\\)$")))`). This leaves `r length(day0)` participants with a day-0 recording, of whom `r length(intersect(day0, day2))` have a day-2 recording too (`r and_list(sort(setdiff(day2, day0)))` have day 2 only), so the test–retest reliabilities have `r length(intersect(day0, day2))` participants. The preprocessing repaired and rejected about as much as in Dortmund (eyes closed): `r f2(median(kept$prop_interpolated))` of the channels of the kept epochs interpolated (median; `r f2(median(qc_dortmund$prop_interpolated, na.rm = TRUE))` in Dortmund) and `r pct(median(kept$prop_epochs_rejected))` of the epochs rejected (`r pct(median(qc_dortmund$prop_epochs_rejected, na.rm = TRUE))`).
+
+The means across channels take the `r length(channels)` channels of Dortmund's `r length(channels_dortmund)` that PREDICT has (all but `r and_list(setdiff(channels_dortmund, channels))`): `r region_n[["Frontal"]]` frontal, `r region_n[["Posterior"]]` posterior and `r region_n[["Central"]]` central. AFz, which only PREDICT has, stays in its preprocessing and CSD but not in the means. The analyses by length use the `r length(channels_1020)` channels of the 10–20 system, as in Dortmund. The Dortmund results are those of the calibration sample (`r length(calibration_ids)` participants) for rules 8–11, and of the structure sample (Study 3, `r n_distinct(qc_dortmund$participant_id) - length(calibration_ids)` participants) for rule 12.
+
+## Parameters {#parameters}
+
+Rules 1–3b are applied to PREDICT as they were to the calibration sample (both recordings, the three references, the channels of the 10–20 system): the delay at the first minimum of the mutual information, the dimension at the start of the plateau of the false-neighbour curves, the tolerance at the maximum of approximate entropy, and the width of fuzzy entropy at the maximum of fuzzy approximate entropy, each estimated in all the windows of a length (rule 8). They replicate when they give the parameters fixed in Studies 1–3: a delay of 7 samples (28 ms) at the three tier lengths (the median of the channels within one sample of it), *m* = 4 at 2 and 8 s and *m* = 5 at 16 s, tolerances within 0.05 SD of those of the tiers, and a width of fuzzy entropy within 0.05 SD of 0.26 SD at 8 s. The values of the Dortmund recordings with the eyes closed are shown for comparison.
+
+```{r}
+#| label: rule-8
+
+lengths <- unlist(params$by_length$lengths)
+m_index <- params$by_length$index_dimensions[[1]] # 4, the dimension of the analysis by length
+delay <- params$embedding$dimension_delay # 7 samples
+ms <- 1000 / params$sfreq
+tier_names <- c(short = "Short", medium = "Medium", long = "Long")
+fixed <- imap(params$tier_indices, \(t, k) tibble(Tier = tier_names[[k]], Length = t$length, m = t$dimension, Tolerance = t$tolerance, Width = t$fuzzy_width %||% NA_real_)) |>
+  list_rbind()
+tier_of <- imap(params$tier_indices, \(t, k) tibble(Index = unlist(t$indices), Tier = tier_names[[k]], Length = t$length)) |>
+  list_rbind() |>
+  mutate(Tier = factor(Tier, levels = tier_names))
+
+estimate_pattern <- "^(Delay_Fraser1986_\\d+s|QC_FNN_\\d+s_m\\d+|Tolerance_MaxApEn_m\\d_\\d+s|Tolerance_MaxFuzzyApEn_n2_m4_\\d+s)$"
+estimates_predict <- read_predict(grep(estimate_pattern, predict_columns, value = TRUE)) |>
+  filter(channel %in% channels_1020)
+estimates_dortmund <- read_dortmund(grep(estimate_pattern, c(dortmund_columns, fuzzy_columns), value = TRUE)) |>
+  filter(channel %in% channels_1020, task == "EyesClosed")
+
+# Rules 1-3 (tiers.R) at the lengths of the tiers, and rule 3b (the median width of fuzzy entropy, n = 2)
+parameters_of <- function(estimates) {
+  tier_parameters(estimates, fixed$Length, delay = delay) |>
+    mutate(Width = map_dbl(Length, \(L) median(estimates[[paste0("Tolerance_MaxFuzzyApEn_n2_m4_", L, "s")]], na.rm = TRUE)))
+}
+param_predict <- parameters_of(estimates_predict)
+param_dortmund <- parameters_of(estimates_dortmund)
+
+# The start of the plateau at all the lengths: the most frequent, and its share of the channels
+plateau_by_length <- function(estimates) {
+  map(lengths, \(L) {
+    p <- plateau_start(estimates, paste0("QC_FNN_", L, "s_m"))
+    m <- as.integer(names(which.max(table(p))))
+    tibble(Length = L, m = m, share = mean(p == m, na.rm = TRUE))
+  }) |>
+    list_rbind()
+}
+plateau_predict <- plateau_by_length(estimates_predict)
+plateau_dortmund <- plateau_by_length(estimates_dortmund)
+
+width_fixed <- fixed$Width[fixed$Tier == "Medium"]
+width_length <- fixed$Length[fixed$Tier == "Medium"]
+rule8 <- bind_rows(
+  tibble(
+    Parameter = "Delay (ms)", Length = fixed$Length,
+    Fixed = sprintf("%g", delay * ms), Dortmund = sprintf("%g", param_dortmund$Delay_median * ms), PREDICT = sprintf("%g", param_predict$Delay_median * ms),
+    Replicates = abs(param_predict$Delay_median - delay) <= 1
+  ),
+  tibble(
+    Parameter = "Dimension (*m*)", Length = fixed$Length,
+    Fixed = as.character(fixed$m), Dortmund = sprintf("%d (%s)", param_dortmund$m, pct(param_dortmund$m_share)), PREDICT = sprintf("%d (%s)", param_predict$m, pct(param_predict$m_share)),
+    Replicates = param_predict$m == fixed$m
+  ),
+  tibble(
+    Parameter = "Tolerance (SD)", Length = fixed$Length,
+    Fixed = sprintf("%.2f", fixed$Tolerance), Dortmund = sprintf("%.2f", param_dortmund$Tolerance), PREDICT = sprintf("%.2f", param_predict$Tolerance),
+    Replicates = abs(param_predict$Tolerance - fixed$Tolerance) <= 0.05 + 1e-9
+  ),
+  tibble(
+    Parameter = "Width of fuzzy entropy (SD)", Length = width_length,
+    Fixed = sprintf("%.2f", width_fixed), Dortmund = sprintf("%.2f", round(param_dortmund$Width[param_dortmund$Length == width_length], 2)),
+    PREDICT = sprintf("%.2f", round(param_predict$Width[param_predict$Length == width_length], 2)),
+    Replicates = abs(round(param_predict$Width[param_predict$Length == width_length], 2) - width_fixed) <= 0.05 + 1e-9
+  )
+)
+```
+
+```{r}
+#| label: tbl-parameters
+#| tbl-cap: "The parameters of the tiers (rule 8): fixed in Studies 1–3 (on the calibration sample, all conditions), estimated by the same rules on the Dortmund recordings with the eyes closed, and on PREDICT. Delay: median of the channels. Dimension: the most frequent start of the plateau, and the share of the channels whose plateau starts there. Tolerance and width: median of the channels, at the dimension found (rounded to 0.01 SD)."
+
+rule8 |>
+  mutate(Length = paste(Length, "s"), Replicates = yes_no(Replicates)) |>
+  knitr::kable(align = "lrrrrl")
+```
+
+```{r}
+#| label: rule-8-text
+
+n8 <- sum(rule8$Replicates)
+failed8 <- filter(rule8, !Replicates)
+plateau_table <- left_join(plateau_dortmund, plateau_predict, by = "Length", suffix = c("_dortmund", "_predict"))
+plateau_text <- \(d) paste0("*m* = ", d$m, " at ", d$Length, " s (", pct(d$share), ")", collapse = ", ")
+plateau_differs <- filter(plateau_table, m_dortmund != m_predict)
+delay_samples <- unique(param_predict$Delay_median)
+```
+
+`r n8` of the `r nrow(rule8)` parameters replicate`r if (nrow(failed8) == 0) "." else paste0("; not ", and_list(paste0("the ", str_to_lower(str_remove(failed8$Parameter, " \\(.*")), " at ", failed8$Length, " s (", failed8$PREDICT, " against ", failed8$Fixed, ")")), ".")` `r if (all(delay_samples == delay)) "" else paste0("The median delay is ", and_list(paste0(delay_samples, " samples (", delay_samples * ms, " ms)")), " at the three lengths, against the fixed ", delay, " (", delay * ms, " ms), within the sample the rule allows.")` In PREDICT, the plateau starts at `r plateau_text(plateau_predict)` (Dortmund, eyes closed: `r plateau_text(plateau_dortmund)`), so the dimension depends on the length in the same way`r if (nrow(plateau_differs) == 0) "" else paste0(", but at ", and_list(paste0(plateau_differs$Length, " s, where the plateau starts at *m* = ", plateau_differs$m_predict, " in ", pct(plateau_differs$share_predict), " of the channels in PREDICT and at *m* = ", plateau_differs$m_dortmund, " in ", pct(plateau_differs$share_dortmund), " in Dortmund")), " (a length that no tier uses)")`.
+
+## Tiers {#tiers}
+
+Rule 4 is applied to PREDICT (rule 9): for each index and length (*m* = `r m_index`, the channels of the 10–20 system), the Spearman correlation across participants with the values in `r max(lengths)`-s windows, averaged across the two recordings, the lowest of the three references, and the lower bound of its 95% bootstrap interval (2,000 samples of participants, seed 42). An index has converged at a length when this bound is above 0.90 at that length and all longer ones, up to `r max(lengths[lengths < max(lengths)])` s. The tier of a short- or medium-tier index replicates when it has converged by the length of its tier (2 s for the short tier, 8 s for the medium one). With `r length(day0)` participants rather than 108, the bootstrap interval is narrower, so that a slightly lower point estimate passes; the point estimates are given too.
+
+```{r}
+#| label: rule-9-values
+
+length_columns_predict <- length_columns(fuzzy_name(predict_columns), tier_of$Index, m_index, lengths)
+stopifnot(setequal(unique(length_columns_predict$Index), tier_of$Index))
+values_predict <- read_predict(length_columns_predict$column) |>
+  filter(channel %in% channels_1020) |>
+  length_values(length_columns_predict) # tiers.R: the mean across channels of the medians across windows
+```
+
+```{r}
+#| label: rule-9-convergence
+#| cache: true
+#| cache.extra: !expr rlang::hash(values_predict)
+
+convergence_predict <- convergence_rule(values_predict, reference_length = max(lengths)) # tiers.R, 2,000 bootstrap samples
+```
+
+```{r}
+#| label: rule-9
+
+tiers_predict <- tier_rule(convergence_predict, long_length = params$tiers$long_length) |>
+  select(Index, converged, Tier_predict = Tier) |>
+  right_join(tier_of, by = "Index") |>
+  left_join(select(convergence_predict, Index, Length = length, r, lower), by = c("Index", "Length")) |>
+  mutate(Replicates = if_else(Tier == "Long", NA, converged <= Length))
+graded <- filter(tiers_predict, Tier != "Long")
+moved <- filter(tiers_predict, as.character(Tier_predict) != as.character(Tier)) |>
+  mutate(direction = if_else(as.integer(Tier_predict) < as.integer(Tier), "shorter", "longer"))
+not_converged <- filter(graded, !Replicates) |> arrange(Tier, lower)
+long_at <- convergence_predict |>
+  filter(Index %in% tier_of$Index[tier_of$Tier == "Long"], length %in% c(8, 12)) |>
+  arrange(length, lower)
+```
+
+```{r}
+#| label: fig-tiers
+#| fig-cap: !expr paste0("Convergence of the complexity indices in PREDICT with the values in ", max(lengths), "-s windows, by tier of Studies 1–3 (lower bound of the 95% bootstrap interval of Spearman's ρ, the worst reference; an index has converged above 0.90). The outlined cells are the length of the tier.")
+#| fig-width: 7
+#| fig-height: !expr 0.13 * nrow(tier_of) + 1.5
+
+index_levels <- convergence_predict |>
+  summarise(mean_r = mean(lower, na.rm = TRUE), .by = Index) |>
+  inner_join(tiers_predict, by = "Index") |>
+  arrange(Tier, converged, desc(mean_r)) |>
+  pull(Index)
+
+convergence_predict |>
+  inner_join(select(tier_of, Index, Tier, Length), by = "Index") |>
+  mutate(
+    Index = factor(Index, levels = rev(index_levels)),
+    Bin = cut(lower, c(-Inf, 0.8, 0.85, 0.9, Inf), labels = c("≤ 0.80", "0.80–0.85", "0.85–0.90", "> 0.90")),
+    Outline = length == Length,
+    Length_label = factor(length, levels = lengths)
+  ) |>
+  ggplot(aes(x = Length_label, y = Index, fill = Bin)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  geom_tile(data = \(d) filter(d, Outline), fill = NA, color = "black", linewidth = 0.6) +
+  facet_grid(Tier ~ ., scales = "free_y", space = "free_y") +
+  scale_fill_manual(values = c("≤ 0.80" = "#F0F0F0", "0.80–0.85" = "#BDD7E7", "0.85–0.90" = "#6BAED6", "> 0.90" = "#08519C"), na.value = "white", drop = FALSE) +
+  labs(x = "Window length (s)", y = NULL, fill = "Lower bound of ρ") +
+  theme_modern() +
+  theme(axis.text.y = element_text(size = 6), panel.grid = element_blank(), legend.position = "bottom")
+```
+
+```{r}
+#| label: rule-9-text
+
+n_graded <- \(t) sum(graded$Tier == t)
+n_ok <- \(t) sum(graded$Replicates[graded$Tier == t])
+bound_list <- \(d) and_list(paste0(d$Index, " (", f2(d$r), " [", f2(d$lower), "])"))
+```
+
+Of the `r nrow(graded)` indices of the short and medium tiers, `r sum(graded$Replicates)` have converged by the length of their tier in PREDICT: `r n_ok("Short")` of the `r n_graded("Short")` of the short tier and `r n_ok("Medium")` of the `r n_graded("Medium")` of the medium tier. `r if (nrow(not_converged) > 0) paste0("The others are ", bound_list(not_converged), " (ρ [lower bound] at the length of their tier).") else ""` By rule 5, PREDICT would put `r nrow(moved)` indices in another tier`r if (nrow(moved) == 0) "" else paste0(if (all(abs(as.integer(moved$Tier_predict) - as.integer(moved$Tier)) == 1)) ", each in an adjacent one" else "", ": ", and_list(paste0(moved$Index, " in the ", str_to_lower(moved$Tier_predict), " tier (", str_to_lower(moved$Tier), " in Studies 1–3)")))`. Of the `r sum(tier_of$Tier == "Long")` indices of the long tier, which converged at no length below 16 s in Dortmund, the lower bound is `r f2(min(long_at$lower[long_at$length == 8]))`–`r f2(max(long_at$lower[long_at$length == 8]))` at 8 s and `r f2(min(long_at$lower[long_at$length == 12]))`–`r f2(max(long_at$lower[long_at$length == 12]))` at 12 s (point estimates `r f2(min(long_at$r[long_at$length == 12]))`–`r f2(max(long_at$r[long_at$length == 12]))` at 12 s).
+
+### Reliability at the tier length
+
+The reliability of each index at the length of its tier, as in Study 1: split-half (the two halves of each recording, Spearman–Brown corrected, averaged across the two recordings) and test–retest (day 0 against day 2 in PREDICT, before against after the battery in Dortmund), each averaged across the three references, against those of the Dortmund recordings with the eyes closed.
+
+```{r}
+#| label: rule-9-reliability
+
+# The columns of the analysis by length at the length of each index's tier (m = 4)
+at_tier <- inner_join(length_columns_predict, select(tier_of, Index, length = Length), by = c("Index", "length"))
+
+length_columns_dortmund <- length_columns(fuzzy_name(c(dortmund_columns, fuzzy_columns)), tier_of$Index, m_index, lengths)
+values_dortmund <- read_dortmund(at_tier$column) |>
+  filter(channel %in% channels_1020, task == "EyesClosed") |>
+  length_values(semi_join(length_columns_dortmund, at_tier, by = "column"))
+
+# The halves of each recording (summarise_windows.py: one row per recording, reference and half)
+read_halves <- function(files, by) {
+  map(files, \(f) {
+    columns <- names(data.table::fread(f, nrows = 0))
+    data.table::fread(f, select = c(by, columns[fuzzy_name(columns) %in% at_tier$column])) |>
+      as_tibble() |>
+      rename_with(fuzzy_name)
+  }) |>
+    reduce(left_join, by = by)
+}
+halves_predict <- read_halves(file.path(predict_dir, "features_windows.csv.gz"), c("participant_id", "session", "task", "reference", "half")) |>
+  as_dortmund()
+halves_dortmund <- read_halves(
+  c("../data/features/ds005385/features_windows.csv.gz", "../data/features/ds005385_fuzzy/features_windows.csv.gz"),
+  c("participant_id", "session", "task", "acquisition", "reference", "half")
+) |>
+  filter(task == "EyesClosed") |>
+  select(-session)
+
+tier_reliability <- function(values, halves) {
+  retest <- values |>
+    semi_join(at_tier, by = c("Index", "length")) |>
+    select(-length) |>
+    pivot_wider(names_from = acquisition, values_from = value) |>
+    summarise(r = cor(pre, post, method = "spearman", use = "pairwise.complete.obs"), .by = c(reference, Index))
+  split <- halves |>
+    pivot_longer(any_of(at_tier$column), names_to = "column") |>
+    mutate(Index = at_tier$Index[match(column, at_tier$column)]) |>
+    select(-column) |>
+    pivot_wider(names_from = half, values_from = value) |>
+    summarise(r = cor(first, second, method = "spearman", use = "pairwise.complete.obs"), .by = c(acquisition, reference, Index)) |>
+    mutate(r = 2 * r / (1 + r)) |> # The reliability of the whole recording, from that of its halves
+    summarise(r = mean(r, na.rm = TRUE), .by = c(reference, Index))
+  bind_rows(`Test–retest` = retest, `Split-half` = split, .id = "Type")
+}
+reliability <- bind_rows(
+  PREDICT = tier_reliability(values_predict, halves_predict),
+  Dortmund = tier_reliability(values_dortmund, halves_dortmund),
+  .id = "Dataset"
+)
+reliability_index <- reliability |>
+  summarise(r = mean(r, na.rm = TRUE), .by = c(Dataset, Type, Index)) |>
+  pivot_wider(names_from = Dataset, values_from = r) |>
+  left_join(select(tier_of, Index, Tier), by = "Index") |>
+  mutate(Difference = PREDICT - Dortmund)
+reliability_medians <- reliability_index |>
+  summarise(across(c(PREDICT, Dortmund, Difference), median), .by = Type)
+rel_median <- \(type, dataset) f2(reliability_medians[[dataset]][reliability_medians$Type == type])
+largest_drops <- reliability_index |>
+  filter(Type == "Test–retest") |>
+  slice_min(Difference, n = 6)
+```
+
+```{r}
+#| label: fig-reliability
+#| fig-cap: "Reliability of each index at the length of its tier, in PREDICT against Dortmund (eyes closed), averaged across the references. Test–retest: 2 days apart in PREDICT, 2 h in Dortmund. Dashed: identity."
+#| fig-width: 9
+#| fig-height: 4.5
+
+reliability_index |>
+  ggplot(aes(x = Dortmund, y = PREDICT, color = Tier)) +
+  geom_abline(linetype = "dashed", color = "grey50") +
+  geom_point(alpha = 0.8) +
+  facet_wrap(~Type) +
+  coord_equal() +
+  scale_color_material_d() +
+  labs(x = "Dortmund (ρ)", y = "PREDICT (ρ)") +
+  theme_modern() +
+  theme(legend.position = "bottom")
+```
+
+The split-half reliability at the tier length is about the same in both datasets (median across indices `r rel_median("Split-half", "PREDICT")` in PREDICT, `r rel_median("Split-half", "Dortmund")` in Dortmund), and the test–retest reliability is `r if (reliability_medians$Difference[reliability_medians$Type == "Test–retest"] < 0) "lower" else "higher"` in PREDICT (`r rel_median("Test–retest", "PREDICT")` against `r rel_median("Test–retest", "Dortmund")`), whose retest is 2 days later rather than 2 h. The largest drops of the test–retest reliability are those of `r and_list(paste0(largest_drops$Index, " (", f2(largest_drops$PREDICT), " against ", f2(largest_drops$Dortmund), ")"))`.
+
+::: {.callout-note collapse="true" title="Convergence and reliability of each index"}
+
+```{r}
+#| label: tbl-tiers-indices
+#| tbl-cap: "Convergence of each index in PREDICT at the length of its tier (ρ and the lower bound of its bootstrap interval; none for the long tier, computed at the reference length), its convergence length and the tier rule 5 gives it, and its reliability in PREDICT and in Dortmund (eyes closed), averaged across the references."
+
+reliability_index |>
+  select(Index, Type, PREDICT, Dortmund) |>
+  pivot_wider(names_from = Type, values_from = c(PREDICT, Dortmund), names_glue = "{Type} ({.value})") |>
+  right_join(tiers_predict, by = "Index") |>
+  arrange(Tier, converged, Index) |>
+  transmute(
+    Tier, Index, `Window (s)` = Length,
+    `ρ [bound]` = if_else(is.na(r), "–", sprintf("%.2f [%.2f]", r, lower)),
+    `Converged from` = if_else(is.finite(converged), paste(converged, "s"), "–"),
+    `Tier (PREDICT)` = Tier_predict,
+    across(matches("^(Split|Test)"), f2)
+  ) |>
+  knitr::kable(align = "llrrrlrrrr")
+```
+
+:::
+
+## Whole-scalp or regional values {#regions}
+
+Rule 7 is applied to PREDICT with the eyes closed (rule 10): with the tier features averaged across the frontal (`r region_n[["Frontal"]]` channels) and the posterior channels (`r region_n[["Posterior"]]`), the Spearman correlation across participants between the two regional values on day 0, disattenuated by their test–retest reliabilities (day 0 against day 2). Three results of Study 2 replicate when, in PREDICT:
+
+- (a) the median across indices is lower with the CSD than with the linked mastoids and the average reference;
+- (b) the indices below 0.50 with the CSD are those below 0.50 with the eyes closed in Dortmund (their agreement, Cohen's κ, and how many of the regional indices are below 0.50 again);
+- (c) the indices whose frontal and posterior values correlated negatively with the CSD and the eyes closed (not disattenuated) do so again.
+
+The Dortmund results are computed again here from the tier features of the calibration sample, in its `r length(channels_dortmund)` channels, as in Study 2.
+
+```{r}
+#| label: regions-data
+
+tier_columns_of <- \(columns) columns[str_detect(columns, "^(Entropy|Information|Fractal|Complexity)_") & sub("^[A-Za-z]+_", "", columns) %in% tier_of$Index]
+quality_columns <- c("Quality_Interpolated", "Quality_Kurtosis", "Quality_AmplitudeVariability", "Quality_RejectedEpochs")
+
+# One value per recording, reference and index: the mean across the channels (whole scalp), and across those
+# of each region; and the signal-quality features across the same channels
+scalp_values <- function(d, columns, channels) {
+  long <- d |>
+    filter(channel %in% channels) |>
+    select(participant_id, task, acquisition, reference, channel, all_of(columns)) |>
+    pivot_longer(all_of(columns), names_to = "Index") |>
+    mutate(Index = sub("^[A-Za-z]+_", "", Index), Region = channel_region(channel))
+  whole <- summarise(long, value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Index))
+  by_region <- long |>
+    summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Index, Region)) |>
+    bind_rows(mutate(whole, Region = "Whole scalp")) |>
+    mutate(value = if_else(is.nan(value), NA_real_, value))
+  list(whole = mutate(whole, value = if_else(is.nan(value), NA_real_, value)), by_region = by_region)
+}
+quality_values <- function(d, channels) {
+  d |>
+    filter(channel %in% channels) |>
+    pivot_longer(all_of(quality_columns), names_to = "Feature") |>
+    summarise(value = mean(value, na.rm = TRUE), .by = c(participant_id, task, acquisition, reference, Feature))
+}
+
+tier_columns_predict <- tier_columns_of(predict_columns)
+stopifnot(length(tier_columns_predict) == nrow(tier_of))
+predict_features <- read_predict(c(tier_columns_predict, quality_columns))
+scalp_predict <- scalp_values(predict_features, tier_columns_predict, channels)
+quality_predict <- quality_values(predict_features, channels)
+rm(predict_features)
+
+tier_features <- data.table::fread(tiers_csv) |> as_tibble()
+scalp_dortmund <- scalp_values(tier_features, tier_columns_of(names(tier_features)), channels_dortmund)
+rm(tier_features)
+quality_dortmund <- read_dortmund(quality_columns) |> quality_values(channels_dortmund) # The main run, as in Study 2
+```
+
+```{r}
+#| label: rule-10
+
+# Dortmund (Study 2): the regional indices (below 0.50 in both conditions), those below 0.50 with the eyes
+# closed, and those whose regions correlate negatively with the eyes closed, all with the CSD
+rule7_dortmund <- region_rule(scalp_dortmund$by_region) # tiers.R
+regional <- region_criteria(rule7_dortmund, threshold = 0.50) |>
+  filter(Pattern == "Regional") |>
+  pull(Index)
+csd_dortmund <- filter(rule7_dortmund, reference == "csd", task == "EyesClosed")
+below_dortmund <- with(csd_dortmund, set_names(disattenuated < 0.50, Index))
+negative_dortmund <- csd_dortmund$Index[csd_dortmund$r < 0]
+stopifnot(length(regional) == 13, sum(below_dortmund, na.rm = TRUE) == 42, length(negative_dortmund) == 7) # The results of Study 2 (rules.md, rule 10)
+
+# PREDICT
+rule7_predict <- region_rule(scalp_predict$by_region)
+csd_predict <- filter(rule7_predict, reference == "csd")
+below_predict <- with(csd_predict, set_names(disattenuated < 0.50, Index))[names(below_dortmund)]
+
+cohen_kappa <- function(a, b) {
+  ok <- !is.na(a) & !is.na(b)
+  a <- a[ok]
+  b <- b[ok]
+  observed <- mean(a == b)
+  expected <- mean(a) * mean(b) + mean(!a) * mean(!b)
+  (observed - expected) / (1 - expected)
+}
+kappa10 <- cohen_kappa(below_dortmund, below_predict)
+undefined10 <- names(below_predict)[is.na(below_predict)] # A reliability not positive
+regional_again <- regional[regional %in% names(below_predict)[below_predict %in% TRUE]]
+negative_again <- negative_dortmund[negative_dortmund %in% csd_predict$Index[csd_predict$r < 0]]
+
+medians10 <- bind_rows(Dortmund = filter(rule7_dortmund, task == "EyesClosed"), PREDICT = rule7_predict, .id = "Dataset") |>
+  summarise(disattenuated = median(disattenuated, na.rm = TRUE), r = median(r, na.rm = TRUE), .by = c(Dataset, reference))
+med10 <- \(dataset, ref, column = "disattenuated") medians10[[column]][medians10$Dataset == dataset & medians10$reference == ref]
+test10a <- med10("PREDICT", "csd") < med10("PREDICT", "mastoids") & med10("PREDICT", "csd") < med10("PREDICT", "average")
+test10c <- length(negative_again) == length(negative_dortmund)
+```
+
+```{r}
+#| label: fig-regions
+#| fig-cap: "Correlation across participants between the frontal and the posterior values of each index with the CSD and the eyes closed, disattenuated by their test–retest reliabilities, in PREDICT against Dortmund. Dashed: the threshold of rule 7 (0.50). Colour: the pattern of the index in Study 2 (regional: below 0.50 in both conditions). Values beyond the axes are drawn at their limits."
+#| fig-width: 6
+#| fig-height: 5.5
+
+pattern_dortmund <- case_when(
+  names(below_dortmund) %in% regional ~ "Regional",
+  below_dortmund ~ "Below 0.50 (eyes closed only)",
+  .default = "Uniform"
+) |>
+  set_names(names(below_dortmund))
+inner_join(select(csd_dortmund, Index, Dortmund = disattenuated), select(csd_predict, Index, PREDICT = disattenuated), by = "Index") |>
+  mutate(Pattern = factor(pattern_dortmund[Index], levels = c("Regional", "Below 0.50 (eyes closed only)", "Uniform"))) |>
+  ggplot(aes(x = Dortmund, y = PREDICT, color = Pattern)) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "grey50") +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "grey50") +
+  geom_abline(linetype = "dotted", color = "grey70") +
+  geom_point(alpha = 0.8) +
+  scale_x_continuous(limits = c(-1, 1.5), oob = scales::squish) +
+  scale_y_continuous(limits = c(-1, 1.5), oob = scales::squish) +
+  coord_equal() +
+  scale_color_material_d() +
+  labs(x = "Dortmund (disattenuated ρ)", y = "PREDICT (disattenuated ρ)", color = "Study 2") +
+  theme_modern() +
+  theme(legend.position = "bottom", legend.direction = "vertical")
+```
+
+(a) In PREDICT, the median disattenuated correlation between the frontal and the posterior values (across indices) is `r f2(med10("PREDICT", "csd"))` with the CSD, against `r f2(med10("PREDICT", "mastoids"))` with the linked mastoids and `r f2(med10("PREDICT", "average"))` with the average reference (Dortmund, eyes closed: `r f2(med10("Dortmund", "csd"))`, `r f2(med10("Dortmund", "mastoids"))` and `r f2(med10("Dortmund", "average"))`; not disattenuated, PREDICT `r f2(med10("PREDICT", "csd", "r"))`, `r f2(med10("PREDICT", "mastoids", "r"))` and `r f2(med10("PREDICT", "average", "r"))`). `r if (test10a) "With the CSD, the regions agree less, as in Dortmund: this result replicates." else "This result does not replicate."` `r if (any(medians10$disattenuated > 1)) "Disattenuated correlations above 1 are expected when the regions agree up to their noise, from the sampling error of the correlations and of the reliabilities, which are lower in PREDICT (a retest 2 days later)." else ""`
+
+(b) With the CSD, `r sum(below_predict, na.rm = TRUE)` indices are below 0.50 in PREDICT, against `r sum(below_dortmund, na.rm = TRUE)` in Dortmund with the eyes closed (κ = `r f2(kappa10)`, on the `r sum(!is.na(below_predict) & !is.na(below_dortmund))` indices defined in both`r if (length(undefined10) > 0) paste0("; undefined in PREDICT, with a reliability not positive: ", and_list(undefined10)) else ""`). `r length(regional_again)` of the `r length(regional)` regional indices are below 0.50 again (`r if (length(regional_again) == length(regional)) "all" else paste0("not ", and_list(setdiff(regional, regional_again)))`).
+
+(c) Of the `r length(negative_dortmund)` indices whose frontal and posterior values correlated negatively with the CSD and the eyes closed in Dortmund (`r and_list(negative_dortmund)`), `r length(negative_again)` do so again in PREDICT`r if (length(negative_again) < length(negative_dortmund)) paste0(" (", and_list(negative_again), "), while ", and_list(setdiff(negative_dortmund, negative_again)), " correlate positively (ρ = ", and_list(f2(csd_predict$r[match(setdiff(negative_dortmund, negative_again), csd_predict$Index)])), ")") else ""`. `r if (test10c) "This result replicates." else "This result does not replicate."`
+
+## References {#references}
+
+Rule 6 is applied to PREDICT with the eyes closed (rule 11), with the whole-scalp values of the tier features (the mean of the `r length(channels)` channels): the agreement of the linked mastoids with the CSD (Spearman correlation across participants on day 0, and the lower bound of its bootstrap interval), their test–retest reliability (day 0 against day 2), and their largest absolute correlation with the four signal-quality features, against those of the CSD. Two results of Study 2 replicate when, in PREDICT:
+
+- (a) the mastoid values agree with the CSD values about as much as the CSD values agree with themselves on retest (medians across indices within 0.10 of each other), are about as reliable (medians within 0.05), and follow the signal quality no more (median largest |ρ| at most 0.10 above that of the CSD), so that the two references measure different things rather than one measuring worse;
+- (b) the indices that the mastoids measured less well in Study 2 (those that failed its reliability or signal-quality criterion) fail one of them more often than the others.
+
+```{r}
+#| label: rule-11
+#| cache: true
+#| cache.extra: !expr rlang::hash(list(scalp_dortmund$whole, quality_dortmund, scalp_predict$whole, quality_predict))
+
+rule6_dortmund <- reference_rule(scalp_dortmund$whole, quality_dortmund) # tiers.R, both conditions (Study 2)
+rule6_predict <- reference_rule(scalp_predict$whole, quality_predict)
+```
+
+```{r}
+#| label: rule-11-tests
+
+criteria6_dortmund <- reference_criteria(rule6_dortmund)
+criteria6_predict <- reference_criteria(rule6_predict)
+worse_study2 <- criteria6_dortmund |>
+  filter(reference == "mastoids", fails_reliability | fails_noise) |>
+  pull(Index)
+stopifnot(length(worse_study2) == 21) # The result of Study 2 (rules.md, rule 11)
+
+medians11 <- bind_rows(Dortmund = filter(rule6_dortmund, task == "EyesClosed"), PREDICT = rule6_predict, .id = "Dataset") |>
+  summarise(across(c(agreement, lower, reliability, noise), \(x) median(x, na.rm = TRUE)), .by = c(Dataset, reference))
+med11 <- \(dataset, ref, column) medians11[[column]][medians11$Dataset == dataset & medians11$reference == ref]
+test11 <- c(
+  agreement = abs(med11("PREDICT", "mastoids", "agreement") - med11("PREDICT", "csd", "reliability")) <= 0.10,
+  reliability = abs(med11("PREDICT", "mastoids", "reliability") - med11("PREDICT", "csd", "reliability")) <= 0.05,
+  noise = med11("PREDICT", "mastoids", "noise") - med11("PREDICT", "csd", "noise") <= 0.10
+)
+fails_predict <- criteria6_predict |>
+  filter(reference == "mastoids") |>
+  mutate(worse = fails_reliability | fails_noise, group = if_else(Index %in% worse_study2, "Worse in Study 2", "Others"))
+share_worse <- with(fails_predict, c(worse_group = mean(worse[group == "Worse in Study 2"]), others = mean(worse[group == "Others"])))
+test11b <- share_worse[["worse_group"]] > share_worse[["others"]]
+passing_predict <- \(ref) criteria6_predict$Index[criteria6_predict$reference == ref & !criteria6_predict$flagged]
+```
+
+```{r}
+#| label: tbl-references
+#| tbl-cap: "Rule 6 with the eyes closed: medians across indices of the agreement with the CSD values (Spearman's ρ on day 0 or before the battery, and the lower bound of its bootstrap interval), of the test–retest reliability, and of the largest |ρ| with the signal-quality features, by reference."
+
+medians11 |>
+  mutate(reference = factor(references[reference], levels = c("CSD", "Linked mastoids", "Average"))) |>
+  arrange(Dataset, reference) |>
+  transmute(Dataset, Reference = reference, Agreement = agreement, `Lower bound` = lower, Reliability = reliability, `Signal quality` = noise) |>
+  mutate(across(where(is.numeric), f2)) |>
+  knitr::kable(align = "llrrrr")
+```
+
+(a) In PREDICT, the mastoid values correlate with the CSD values at `r f2(med11("PREDICT", "mastoids", "agreement"))` (median across indices; Dortmund, eyes closed: `r f2(med11("Dortmund", "mastoids", "agreement"))`), against a test–retest reliability of the CSD values of `r f2(med11("PREDICT", "csd", "reliability"))` (`r f2(med11("Dortmund", "csd", "reliability"))`): `r if (test11[["agreement"]]) "within" else "more than"` 0.10 of each other. The mastoid values have a median reliability of `r f2(med11("PREDICT", "mastoids", "reliability"))` (`r if (test11[["reliability"]]) "within" else "more than"` 0.05 of the CSD's) and a median largest |ρ| with the signal-quality features of `r f2(med11("PREDICT", "mastoids", "noise"))`, against `r f2(med11("PREDICT", "csd", "noise"))` with the CSD (`r if (test11[["noise"]]) "at most" else "more than"` 0.10 above it). `r if (all(test11)) "The three parts of this result replicate." else paste0("Of its three parts, ", and_list(c(agreement = "the agreement", reliability = "the reliability", noise = "the signal quality")[names(test11)[!test11]]), if (sum(!test11) == 1) " does" else " do", " not replicate.")` By the criteria of rule 6, the mastoids are good enough for `r length(passing_predict("mastoids"))` of the `r n_distinct(criteria6_predict$Index)` indices in PREDICT (`r if (length(passing_predict("mastoids")) > 0) and_list(passing_predict("mastoids")) else "none"`), and the average reference for `r length(passing_predict("average"))`.
+
+(b) Of the `r length(worse_study2)` indices that the mastoids measured less well in Study 2, `r pct(share_worse[["worse_group"]])` fail the reliability or signal-quality criterion in PREDICT, against `r pct(share_worse[["others"]])` of the `r sum(fails_predict$group == "Others")` others. `r if (test11b) "This result replicates." else "This result does not replicate."`
+
+## Structure {#structure}
+
+The structure of Study 3 is estimated again on PREDICT (rule 12), with its items: the `r nrow(readRDS("../paper/figures/structure.rds")$items)` items kept by the redundancy step of Study 3 (which is not run again), with the frontal and posterior items of its regional indices and the 5 embedding features, averaged across the `r length(channels)` channels. The structure uses day 0, the eyes closed and the CSD, with the bootstrapped hierarchical EGA of Study 3 (GLASSO with EBIC, Louvain with consensus clustering at both levels, revised network loadings, 500 parametric bootstrap samples, seed 42), and is compared with the structure of Study 3 (the structure sample, eyes closed, CSD):
+
+- *Agreement:* the adjusted Rand index between PREDICT's lower-order communities and those of Study 3, and between their higher-order dimensions.
+- *Benchmark:* the same agreement for 100 random subsamples of the structure sample of PREDICT's size (drawn without replacement, seed 42), i.e., what a sample of that size from the Dortmund population gives. The structure replicates when PREDICT's agreement is not below the 2.5% quantile of the subsamples'.
+- *Families:* the three families of communities that shared a higher-order dimension in all five structures of Study 3 (smoothness: roughness, persistence, recurrence duration, recurrence times and slowness; pattern diversity with unfolding; the two posterior ordinal entropies). Each replicates when its communities (those of Study 3, by their items) have the same higher-order dimension in PREDICT, that of most of each community's items. The ordinal entropies must also be in another dimension than the other two families.
+- *Spectrum:* the share of the variance of the scores of PREDICT's communities and dimensions explained by the 10 spectral features (absolute band powers and spectral parameters), against Study 3.
+- *References:* the same with the linked mastoids (without bootstrap, as the invariance of Study 3), and the agreement between PREDICT's two structures.
+
+```{r}
+#| label: structure-data
+
+s3 <- readRDS("../paper/figures/structure.rds") # The results of Study 3, saved by 3_structure.qmd
+regional_items <- str_subset(s3$items$index, "_(Frontal|Posterior)$")
+regional_features <- unique(str_remove(regional_items, "_(Frontal|Posterior)$"))
+whole_features <- setdiff(s3$items$index, regional_items)
+
+# The items in the order of Study 3 (the columns of its features, grouped by family, the regional ones expanded
+# in place), since the Louvain consensus can depend on the order of the items
+study3_csv <- "../data/features/ds005385_study3/features.csv"
+study3_columns <- names(data.table::fread(study3_csv, nrows = 0))
+bases <- study3_columns[study3_columns %in% c(whole_features, regional_features)]
+bases <- bases[order(match(str_remove(bases, "_.*"), unique(str_remove(bases, "_.*"))))]
+items <- unlist(map(bases, \(f) if (f %in% regional_features) paste0(f, c("_Frontal", "_Posterior")) else f))
+stopifnot(setequal(items, s3$items$index))
+spectral <- c(paste0("Freqband_Power_", c("Delta", "Theta", "Alpha", "Beta", "Gamma")), paste0("Freqspec_", c("Aperiodic_Offset", "Aperiodic_Exponent", "AlphaPeak_Frequency", "AlphaPeak_Power", "AlphaPeak_Bandwidth")))
+min_r2 <- 0.8 # Spectral parameters of channels with a poorer fit are treated as missing (as in Study 3)
+
+# One row per recording: the mean across the channels of each item (across the frontal or the posterior
+# channels for the items of the regional indices), and of the spectral features (3_structure.qmd)
+average_items <- function(d, channels) {
+  d <- d |>
+    filter(channel %in% channels) |>
+    mutate(across(starts_with("Freqspec_"), \(x) if_else(QC_SpecParam_R2 < min_r2, NA, x)))
+  by <- c("participant_id", "task", "acquisition", "reference")
+  whole <- summarise(d, across(all_of(c(whole_features, spectral)), \(x) mean(x, na.rm = TRUE)), .by = all_of(by))
+  regions <- d |>
+    mutate(Region = channel_region(channel)) |>
+    filter(Region %in% c("Frontal", "Posterior")) |>
+    summarise(across(all_of(regional_features), \(x) mean(x, na.rm = TRUE)), .by = all_of(c(by, "Region"))) |>
+    pivot_wider(names_from = Region, values_from = all_of(regional_features), names_glue = "{.value}_{Region}")
+  left_join(whole, regions, by = by) |>
+    mutate(across(where(is.numeric), \(x) if_else(is.nan(x), NA_real_, x)))
+}
+# The items of one reference, one row per participant (row names)
+items_of <- \(d, ref) d |>
+  filter(reference == ref) |>
+  column_to_rownames("participant_id") |>
+  select(all_of(items))
+needed <- c(whole_features, regional_features, spectral, "QC_SpecParam_R2")
+
+# PREDICT, day 0
+recordings_predict <- read_predict(needed) |>
+  filter(acquisition == "pre", reference %in% c("csd", "mastoids")) |>
+  average_items(channels)
+x_predict <- map(c(csd = "csd", mastoids = "mastoids"), \(ref) items_of(recordings_predict, ref))
+markers_predict <- recordings_predict |>
+  filter(reference == "csd") |>
+  column_to_rownames("participant_id") |>
+  select(all_of(spectral))
+n_predict <- nrow(x_predict$csd)
+
+# Dortmund: the structure sample of Study 3 (the participants not in the calibration sample), before the
+# battery, in its channels
+recordings_dortmund <- data.table::fread(study3_csv, select = c(dortmund_ids, needed)) |>
+  as_tibble() |>
+  filter(acquisition == "pre", task == "EyesClosed", reference %in% c("csd", "mastoids"), !participant_id %in% calibration_ids) |>
+  average_items(channels_dortmund)
+x_dortmund <- map(c(csd = "csd", mastoids = "mastoids"), \(ref) items_of(recordings_dortmund, ref))
+stopifnot(nrow(x_dortmund$csd) == s3$n)
+rm(recordings_dortmund)
+```
+
+```{r}
+#| label: structure-functions
+
+# The structure (communities and dimensions) of a hierarchical EGA, by item, and its agreement with another
+membership_of <- \(h) map(c(lower = "lower", higher = "higher"), \(l) set_names(as.character(h$dim.variables[[l]]), h$dim.variables$items))
+membership_s3 <- list(lower = with(s3$items, set_names(as.character(community), index)), higher = with(s3$items, set_names(as.character(dimension), index)))
+agreement <- function(a, b) { # Adjusted Rand index, on the items that have a community in both
+  both <- !is.na(a) & !is.na(b)
+  a <- a[both]
+  b <- b[both]
+  if (n_distinct(a) == 1 && n_distinct(b) == 1) return(1)
+  igraph::compare(as.integer(factor(a)), as.integer(factor(b)), method = "adjusted.rand")
+}
+agreements <- \(m, with = membership_s3) map_dbl(c(lower = "lower", higher = "higher"), \(l) agreement(m[[l]][items], with[[l]][items]))
+
+# The families: the communities of Study 3 that shared a higher-order dimension in all its structures (by their labels)
+family_labels <- list(
+  Smoothness = c("Roughness", "Persistence", "Recurrence duration", "Recurrence times", "Slowness"),
+  `Pattern diversity and unfolding` = c("Pattern diversity", "Unfolding"),
+  `Posterior ordinal entropies` = c("Posterior ordinal entropy", "Posterior conditional ordinal entropy")
+)
+community_of <- \(label) as.character(s3$communities$community[map_lgl(str_split(s3$communities$Label, " / "), \(x) label %in% x)])
+family_communities <- map(family_labels, \(labels) map_chr(labels, community_of))
+# The higher-order dimension of each community of Study 3 in a structure: that of most of its items
+community_dimension <- function(higher) {
+  tibble(community = as.character(s3$items$community), dimension = unname(higher[s3$items$index])) |>
+    filter(!is.na(dimension)) |>
+    count(community, dimension) |>
+    slice_max(n, by = community, with_ties = FALSE) |>
+    with(set_names(dimension, community))
+}
+families_hold <- function(higher) {
+  d <- community_dimension(higher)
+  dims <- map(family_communities, \(k) unname(d[k]))
+  together <- map_lgl(dims, \(x) !anyNA(x) && n_distinct(x) == 1)
+  apart <- length(intersect(dims[[3]], c(dims[[1]], dims[[2]]))) == 0
+  c(together[1:2], `Posterior ordinal entropies` = together[[3]] && apart)
+}
+stopifnot(all(families_hold(membership_s3$higher))) # They hold in Study 3
+
+# The empirical structure, as in Study 3 (the Louvain consensus uses R's random numbers)
+structure_of <- function(x) {
+  set.seed(42)
+  h <- patched_hierEGA(x, loading.method = "revised", plot.EGA = FALSE)
+  map(c(lower = "lower", higher = "higher"), \(l) purrr::set_names(as.character(h$dim.variables[[l]]), h$dim.variables$items))
+}
+# Check: the structure sample gives the structure of Study 3
+reproduced <- agreements(structure_of(x_dortmund$csd))
+```
+
+```{r}
+#| label: structure-boot
+#| cache: true
+#| cache.extra: !expr rlang::hash(list(x_predict$csd, packageVersion("EGAnet")))
+
+# The bootstrapped hierarchical EGA of Study 3 (3_structure.qmd)
+boot_predict <- {
+  set.seed(42)
+  bootEGA(
+    x_predict$csd, iter = 500, type = "parametric", EGA.type = "hierEGA", loading.method = "revised",
+    lower.algorithm = "louvain", higher.algorithm = "louvain",
+    seed = 42, plot.itemStability = FALSE, verbose = FALSE
+  )
+}
+```
+
+```{r}
+#| label: structure-benchmark
+#| cache: true
+#| cache.extra: !expr rlang::hash(list(x_dortmund, n_predict, deparse(structure_of), packageVersion("EGAnet")))
+
+set.seed(42)
+subsamples <- replicate(100, sample(rownames(x_dortmund$csd), n_predict), simplify = FALSE)
+x_csd <- x_dortmund$csd
+x_mastoids <- x_dortmund$mastoids
+benchmark <- par_map(
+  subsamples,
+  \(s) list(csd = structure_of(x_csd[s, ]), mastoids = structure_of(x_mastoids[s, ])),
+  export = c("structure_of", "patched_hierEGA", "x_csd", "x_mastoids")
+)
+```
+
+```{r}
+#| label: rule-12
+
+stopifnot(boot_predict$EGA.type == "hierega")
+ega_levels <- c(lower = "Lower", higher = "Higher")
+ega_level <- function(b, level) {
+  order <- paste0(level, "_order")
+  list(
+    n_dim = b$EGA[[order]]$n.dim, boot_ndim = b[[order]]$boot.ndim,
+    stability = b$stability$item.stability[[order]]$item.stability$empirical.dimensions,
+    membership = set_names(b$EGA$dim.variables[[level]], b$EGA$dim.variables$items)
+  )
+}
+ega_table <- function(b) {
+  tibble(level = names(ega_levels)) |>
+    mutate(
+      s = map(level, \(l) ega_level(b, l)),
+      Dimensions = map_dbl(s, "n_dim"),
+      Bootstrap = map_chr(s, \(s) sprintf("%g [%g, %g]", median(s$boot_ndim), quantile(s$boot_ndim, 0.025, type = 1), quantile(s$boot_ndim, 0.975, type = 1))),
+      Frequency = map_dbl(s, \(s) mean(s$boot_ndim == s$n_dim)),
+      `Item stability` = map_dbl(s, \(s) mean(s$stability))
+    ) |>
+    transmute(Level = ega_levels[level], Dimensions, Bootstrap, Frequency, `Item stability`)
+}
+
+structure_predict <- list(
+  csd = map(c(lower = "lower", higher = "higher"), \(l) {
+    m <- ega_level(boot_predict, l)$membership
+    set_names(as.character(m), names(m))
+  }),
+  mastoids = structure_of(x_predict$mastoids)
+)
+agreement_predict <- map(structure_predict, agreements)
+between_predict <- agreements(structure_predict$mastoids, structure_predict$csd)
+families_predict <- map(structure_predict, \(m) families_hold(m$higher))
+
+# The benchmark: the same in each subsample
+benchmark_table <- imap(benchmark, \(b, i) {
+  map(c(csd = "csd", mastoids = "mastoids"), \(ref) {
+    a <- agreements(b[[ref]])
+    f <- families_hold(b[[ref]]$higher)
+    tibble(subsample = i, reference = ref, lower = a[["lower"]], higher = a[["higher"]], !!!f)
+  }) |>
+    list_rbind() |>
+    bind_rows(tibble(subsample = i, reference = "between", lower = agreements(b$mastoids, b$csd)[["lower"]], higher = agreements(b$mastoids, b$csd)[["higher"]]))
+}) |>
+  list_rbind()
+quantile_of <- \(ref, level) quantile(benchmark_table[[level]][benchmark_table$reference == ref], 0.025, names = FALSE)
+median_of <- \(ref, level) median(benchmark_table[[level]][benchmark_table$reference == ref])
+test12 <- map(c(csd = "csd", mastoids = "mastoids"), \(ref) map_lgl(c(lower = "lower", higher = "higher"), \(l) agreement_predict[[ref]][[l]] >= quantile_of(ref, l)))
+family_names <- c(Smoothness = "smoothness", `Pattern diversity and unfolding` = "pattern diversity with unfolding", `Posterior ordinal entropies` = "the posterior ordinal entropies")
+family_text <- \(holds) if (all(holds)) "the three families hold" else and_list(paste0("the family of ", family_names[names(holds)], if_else(holds, " holds", " does not hold")))
+both_levels <- \(test) if (all(test)) "both replicate" else if (!any(test)) "neither replicates" else paste0("the ", names(test)[test], " order replicates and the ", names(test)[!test], " order does not")
+
+# Where the communities of Study 3 fall among PREDICT's: kept whole, or split
+split_communities <- s3$items |>
+  mutate(community = as.character(community), Lower = structure_predict$csd$lower[index]) |>
+  summarise(n = n(), parts = n_distinct(Lower, na.rm = TRUE), .by = community) |>
+  left_join(mutate(select(s3$communities, community, Label), community = as.character(community)), by = "community")
+whole_communities <- filter(split_communities, parts == 1)
+most_split <- slice_max(split_communities, parts, n = 3, with_ties = FALSE)
+split_text <- paste0(
+  "Of the ", nrow(split_communities), " communities of Study 3, ", nrow(whole_communities), " have all their items in one community of PREDICT (",
+  and_list(str_to_lower(whole_communities$Label)), "), and the others are split, most of all ",
+  and_list(paste0(str_to_lower(most_split$Label), " (", most_split$n, " items in ", most_split$parts, " communities)")), " (@tbl-communities)."
+)
+family_share <- benchmark_table |>
+  filter(reference != "between") |>
+  summarise(across(all_of(names(family_labels)), mean), .by = reference)
+```
+
+### Main structure
+
+```{r}
+#| label: tbl-ega
+#| tbl-cap: "Hierarchical EGA of the items of Study 3 in PREDICT (day 0, eyes closed, CSD): number of dimensions and their stability (as in Study 3). Bootstrap: median number of dimensions across samples [2.5% and 97.5% quantiles]. Frequency: proportion of samples with the empirical number. Item stability: mean across items."
+
+knitr::kable(ega_table(boot_predict), digits = 2)
+```
+
+```{r}
+#| label: rule-12-text
+
+s3_ega <- s3$ega
+s3_dims <- \(level) s3_ega$Dimensions[s3_ega$Level == level]
+```
+
+In PREDICT, the hierarchical EGA finds `r ega_level(boot_predict, "lower")$n_dim` lower-order communities and `r ega_level(boot_predict, "higher")$n_dim` higher-order dimensions (Study 3: `r s3_dims("Lower")` and `r s3_dims("Higher")`). `r if (all(reproduced > 1 - 1e-9)) "The same code, on the structure sample, gives the structure of Study 3 exactly (agreement 1 at both levels)." else paste0("The same code, on the structure sample, gives the structure of Study 3 with an agreement of ", f2(reproduced[["lower"]]), " and ", f2(reproduced[["higher"]]), ".")`
+
+*Agreement.* PREDICT's communities agree with those of Study 3 at `r f2(agreement_predict$csd[["lower"]])` (adjusted Rand index), and its dimensions at `r f2(agreement_predict$csd[["higher"]])`. Subsamples of the structure sample of the same size agree with Study 3 at `r f2(median_of("csd", "lower"))` and `r f2(median_of("csd", "higher"))` (medians; 2.5% quantiles `r f2(quantile_of("csd", "lower"))` and `r f2(quantile_of("csd", "higher"))`), so `r both_levels(test12$csd)`.
+
+```{r}
+#| label: fig-benchmark
+#| fig-cap: "Agreement (adjusted Rand index) with the structure of Study 3 of 100 subsamples of its structure sample of PREDICT's size (histograms; dashed: their 2.5% quantile), and of PREDICT (red), by reference and level. Between references: the agreement between the CSD and mastoid structures of the same sample."
+#| fig-width: 9
+#| fig-height: 5
+
+predict_points <- bind_rows(
+  list_rbind(map(names(structure_predict), \(ref) tibble(reference = ref, level = c("lower", "higher"), value = unname(agreement_predict[[ref]][c("lower", "higher")])))),
+  tibble(reference = "between", level = c("lower", "higher"), value = unname(between_predict[c("lower", "higher")]))
+)
+reference_labels <- c(csd = "CSD", mastoids = "Linked mastoids", between = "Between references")
+benchmark_table |>
+  pivot_longer(c(lower, higher), names_to = "level") |>
+  mutate(reference = factor(reference_labels[reference], levels = reference_labels), level = factor(ega_levels[level], levels = ega_levels)) |>
+  ggplot(aes(x = value)) +
+  geom_histogram(bins = 25, fill = "grey70") +
+  geom_vline(data = \(d) summarise(d, q = quantile(value, 0.025), .by = c(reference, level)), aes(xintercept = q), linetype = "dashed") +
+  geom_vline(data = mutate(predict_points, reference = factor(reference_labels[reference], levels = reference_labels), level = factor(ega_levels[level], levels = ega_levels)), aes(xintercept = value), color = "#F44336", linewidth = 1) +
+  facet_grid(level ~ reference) +
+  labs(x = "Agreement (adjusted Rand index)", y = "Subsamples") +
+  theme_modern()
+```
+
+*Families.* With the CSD, in PREDICT, `r family_text(families_predict$csd)`. In the subsamples, they hold in `r and_list(paste0(pct(unlist(family_share[family_share$reference == "csd", names(family_labels)])), " (", family_names, ")"))` of the samples. `r split_text`
+
+```{r}
+#| label: tbl-communities
+#| tbl-cap: "Where the items of each community of Study 3 (rows, with its higher-order dimension there) fall in PREDICT (CSD): its lower-order communities and higher-order dimensions (numbered within PREDICT; number of items in brackets)."
+
+count_string <- function(v) { # "a (2), b (1)", most frequent first
+  v <- v[!is.na(v)]
+  n <- sort(table(v), decreasing = TRUE)
+  paste(sprintf("%s (%d)", names(n), as.vector(n)), collapse = ", ")
+}
+s3$items |>
+  mutate(community = as.character(community), Lower = structure_predict$csd$lower[index], Higher = structure_predict$csd$higher[index]) |>
+  summarise(Items = n(), `PREDICT communities` = count_string(Lower), `PREDICT dimensions` = count_string(Higher), .by = c(dimension, community)) |>
+  left_join(select(s3$communities, community, Label, Family) |> mutate(community = as.character(community)), by = c(community = "community")) |>
+  transmute(`Study 3` = paste0("H", dimension), Community = community, Label, Family, Items, `PREDICT communities`, `PREDICT dimensions`) |>
+  knitr::kable()
+```
+
+*Spectrum.*
+
+```{r}
+#| label: rule-12-spectrum
+
+# Network scores (standardized, from the revised loadings) of PREDICT's communities and dimensions (as in Study 3)
+lower_membership <- ega_level(boot_predict, "lower")$membership[items]
+lower_scores <- net.scores(
+  x_predict$csd, A = network.estimation(x_predict$csd, model = "glasso"), wc = lower_membership, loading.method = "revised"
+)$scores$std.scores
+lower_scores <- lower_scores[, order(as.numeric(colnames(lower_scores))), drop = FALSE]
+community_key <- \(keys, k) keys[match(as.numeric(k), as.numeric(keys))]
+higher_key <- \(k) community_key(names(boot_predict$EGA$higher_order$wc), k)
+higher_scores <- net.scores(
+  set_names(as.data.frame(lower_scores), higher_key(colnames(lower_scores))), A = boot_predict$EGA$higher_order, loading.method = "revised"
+)$scores$std.scores
+
+# The variance of a score explained by a linear model of the spectral features (complete cases)
+explained <- \(score) summary(lm(score ~ ., data = cbind(score = score, markers_predict[rownames(x_predict$csd), ])))$r.squared
+spectral_lower <- apply(lower_scores, 2, explained)
+spectral_higher <- apply(higher_scores, 2, explained)
+s3_spectral <- s3$communities$Spectral
+n_complete <- sum(complete.cases(markers_predict))
+```
+
+A linear model of the 10 spectral features explains more than half of the variance of the score of `r sum(spectral_lower > 0.5)` of PREDICT's `r length(spectral_lower)` communities (median R² = `r f2(median(spectral_lower))`), against `r sum(s3_spectral > 0.5)` of the `r length(s3_spectral)` communities of Study 3 (median `r f2(median(s3_spectral))`), and `r f2(min(spectral_higher))`–`r f2(max(spectral_higher))` of the variance of the scores of its higher-order dimensions (Study 3: `r f2(min(s3$higher$Spectral))`–`r f2(max(s3$higher$Spectral))`). The model uses the `r n_complete` participants with all the spectral features (those without an alpha peak have no peak frequency or bandwidth).
+
+*References.* With the linked mastoids, PREDICT's communities agree with those of Study 3 at `r f2(agreement_predict$mastoids[["lower"]])` and its dimensions at `r f2(agreement_predict$mastoids[["higher"]])` (2.5% quantiles of the subsamples with the mastoids `r f2(quantile_of("mastoids", "lower"))` and `r f2(quantile_of("mastoids", "higher"))`, so `r both_levels(test12$mastoids)`), and `r family_text(families_predict$mastoids)`. PREDICT's CSD and mastoid structures agree at `r f2(between_predict[["lower"]])` (lower order) and `r f2(between_predict[["higher"]])` (higher order), against `r f2(median_of("between", "lower"))` and `r f2(median_of("between", "higher"))` in the subsamples (medians) and `r f2(s3$invariance[["Agreement (lower)"]][s3$invariance$Reference == "Linked mastoids" & s3$invariance$Condition == "Eyes Closed"])` and `r f2(s3$invariance[["Agreement (higher)"]][s3$invariance$Reference == "Linked mastoids" & s3$invariance$Condition == "Eyes Closed"])` in the structure sample of Study 3.
+
+## Recommended indices {#recommended}
+
+The recommendations of the paper name a few indices that map the structure of Study 3, which rules 8–12 did not test. Rule 13 of [`rules.md`](rules.md) chooses them on the structure sample of Dortmund only ([third report](3_structure.html#recommended)): one per community (the full map) and one per family (the minimal set). Rule 14 tests them here, by tests that do not depend on the communities being found again. **Both rules were added on 2026-11-30, after the results above were seen.** With the CSD and with the linked mastoids, each test compares PREDICT with the 100 subsamples of the structure sample of rule 12, and replicates when PREDICT's value is not below their 2.5% quantile:
+
+- *Coverage:* the median, across the items that are not recommended, of the adjusted R² of a linear model of the recommended indices.
+- *Distinctness:* the correlation between the off-diagonal elements of the correlation matrix of the recommended indices in PREDICT and in the structure sample. The subsamples are part of the structure sample, so this benchmark is stricter.
+- *Representativeness:* for each recommended index, its correlation with the mean of the other items of its community (for the minimal set, of its family), each standardized and reversed when it correlated negatively with the index in the structure sample.
+
+```{r}
+#| label: recommended-tests
+
+recommended <- s3$recommended
+sets <- list(`Full map` = recommended$index, `Minimal set` = recommended$index[recommended$minimal])
+
+# The other items of the community (full map) or family (minimal set) of each recommended index
+community_of_item <- with(s3$items, set_names(as.character(community), index))
+family_of_item <- set_names(with(s3$communities, set_names(Family, as.character(community)))[community_of_item], names(community_of_item))
+group_items <- \(i, set) setdiff(names(which(if (set == "Full map") community_of_item == community_of_item[[i]] else family_of_item == family_of_item[[i]])), i)
+
+upper <- \(m) m[upper.tri(m)]
+coverage <- function(x, selected) {
+  others <- setdiff(colnames(x), selected)
+  median(map_dbl(others, \(i) summary(lm(x[[i]] ~ ., data = x[selected]))$adj.r.squared))
+}
+distinctness <- \(x, selected, reference) cor(upper(cor(x[selected], use = "pairwise.complete.obs")), upper(cor(reference[selected], use = "pairwise.complete.obs")))
+representativeness <- function(x, i, others, signs) {
+  z <- sweep(scale(as.matrix(x[others])), 2, signs, `*`)
+  cor(x[[i]], rowMeans(z, na.rm = TRUE), use = "complete.obs")
+}
+# The three statistics of each set in a sample (x), against the structure sample with the same reference
+r_structure <- map(x_dortmund, \(x) cor(x, use = "pairwise.complete.obs"))
+evaluate <- function(x, ref) {
+  map(names(sets), \(set) {
+    selected <- sets[[set]]
+    represent <- map_dbl(selected, \(i) {
+      others <- group_items(i, set)
+      representativeness(x, i, others, sign(r_structure[[ref]][i, others]))
+    })
+    tibble(set = set, coverage = coverage(x, selected), distinctness = distinctness(x, selected, x_dortmund[[ref]]), represent = list(set_names(represent, selected)))
+  }) |>
+    list_rbind()
+}
+references_12 <- c(csd = "csd", mastoids = "mastoids")
+results_recommended <- bind_rows(
+  list_rbind(map(references_12, \(ref) mutate(evaluate(x_dortmund[[ref]], ref), dataset = "Structure sample", reference = ref))),
+  list_rbind(map(references_12, \(ref) mutate(evaluate(x_predict[[ref]], ref), dataset = "PREDICT", reference = ref))),
+  list_rbind(imap(subsamples, \(s, k) list_rbind(map(references_12, \(ref) mutate(evaluate(x_dortmund[[ref]][s, ], ref), dataset = "Subsample", subsample = k, reference = ref)))))
+)
+
+tests_recommended <- results_recommended |>
+  filter(dataset == "Subsample") |>
+  summarise(across(c(coverage, distinctness), list(q = \(v) quantile(v, 0.025, names = FALSE), median = median)), .by = c(reference, set)) |>
+  left_join(select(filter(results_recommended, dataset == "PREDICT"), reference, set, coverage, distinctness), by = c("reference", "set")) |>
+  left_join(select(filter(results_recommended, dataset == "Structure sample"), reference, set, coverage_structure = coverage), by = c("reference", "set")) |>
+  mutate(coverage_ok = coverage >= coverage_q, distinctness_ok = distinctness >= distinctness_q)
+represent <- results_recommended |>
+  mutate(represent = map(represent, \(v) enframe(v, name = "index", value = "r"))) |>
+  select(dataset, subsample, reference, set, represent) |>
+  unnest(represent)
+represent_table <- represent |>
+  filter(dataset == "Subsample") |>
+  summarise(q = quantile(r, 0.025, names = FALSE), .by = c(reference, set, index)) |>
+  left_join(select(filter(represent, dataset == "PREDICT"), reference, set, index, predict = r), by = c("reference", "set", "index")) |>
+  left_join(select(filter(represent, dataset == "Structure sample"), reference, set, index, structure = r), by = c("reference", "set", "index")) |>
+  mutate(ok = predict >= q)
+represent_count <- summarise(represent_table, ok = sum(ok), n = n(), .by = c(reference, set))
+rec_test <- \(ref, set, column) tests_recommended[[column]][tests_recommended$reference == ref & tests_recommended$set == set]
+rec_count <- \(ref, set) with(filter(represent_count, reference == ref, set == .env$set), sprintf("%d of %d", ok, n))
+failing <- \(ref, set) filter(represent_table, reference == ref, set == .env$set, !ok) |> arrange(predict - q)
+nice <- \(i) recommended$Index[match(i, recommended$index)]
+```
+
+```{r}
+#| label: tbl-recommended-tests
+#| tbl-cap: "The recommended indices on PREDICT (day 0, eyes closed), against 100 subsamples of the structure sample of the same size. Coverage: median adjusted R² of the other items (structure sample, PREDICT, and the 2.5% quantile and median of the subsamples). Distinctness: correlation of the correlation matrix of the recommended indices with that of the structure sample. Representativeness: the number of recommended indices whose correlation with the other items of their community (full map) or family (minimal set) is not below the 2.5% quantile of the subsamples'."
+
+tests_recommended |>
+  left_join(represent_count, by = c("reference", "set")) |>
+  mutate(reference = references[reference]) |>
+  arrange(reference, set) |>
+  transmute(
+    Reference = reference, Set = set, Indices = lengths(sets[set]),
+    `Coverage (structure sample)` = f2(coverage_structure), `Coverage (PREDICT)` = f2(coverage), `Coverage (subsamples)` = paste0(f2(coverage_median), " [≥ ", f2(coverage_q), "]"), `Coverage replicates` = yes_no(coverage_ok),
+    `Distinctness (PREDICT)` = f2(distinctness), `Distinctness (subsamples)` = paste0(f2(distinctness_median), " [≥ ", f2(distinctness_q), "]"), `Distinctness replicates` = yes_no(distinctness_ok),
+    Representativeness = sprintf("%d of %d", ok, n)
+  ) |>
+  knitr::kable(align = "llrrrrlrrll")
+```
+
+The full map has `r length(sets[["Full map"]])` indices, one per community, and the minimal set `r length(sets[["Minimal set"]])`, one per family: `r and_list(paste0(nice(sets[["Minimal set"]]), " (", str_to_lower(recommended$Family[recommended$minimal]), ")"))`.
+
+*Coverage.* With the CSD, the full map explains a median `r f2(rec_test("csd", "Full map", "coverage"))` of the variance of the other items in PREDICT (adjusted R²; structure sample `r f2(rec_test("csd", "Full map", "coverage_structure"))`, subsamples `r f2(rec_test("csd", "Full map", "coverage_median"))`, 2.5% quantile `r f2(rec_test("csd", "Full map", "coverage_q"))`), and the minimal set `r f2(rec_test("csd", "Minimal set", "coverage"))` (`r f2(rec_test("csd", "Minimal set", "coverage_structure"))`, `r f2(rec_test("csd", "Minimal set", "coverage_median"))` and `r f2(rec_test("csd", "Minimal set", "coverage_q"))`). With the mastoids, `r f2(rec_test("mastoids", "Full map", "coverage"))` and `r f2(rec_test("mastoids", "Minimal set", "coverage"))` (2.5% quantiles `r f2(rec_test("mastoids", "Full map", "coverage_q"))` and `r f2(rec_test("mastoids", "Minimal set", "coverage_q"))`).
+
+*Distinctness.* With the CSD, the correlations between the recommended indices in PREDICT reproduce those of the structure sample at `r f2(rec_test("csd", "Full map", "distinctness"))` for the full map (subsamples `r f2(rec_test("csd", "Full map", "distinctness_median"))`, 2.5% quantile `r f2(rec_test("csd", "Full map", "distinctness_q"))`) and `r f2(rec_test("csd", "Minimal set", "distinctness"))` for the minimal set (`r f2(rec_test("csd", "Minimal set", "distinctness_median"))` and `r f2(rec_test("csd", "Minimal set", "distinctness_q"))`); with the mastoids, `r sprintf("%.3f", rec_test("mastoids", "Full map", "distinctness"))` and `r sprintf("%.3f", rec_test("mastoids", "Minimal set", "distinctness"))` (2.5% quantiles `r sprintf("%.3f", rec_test("mastoids", "Full map", "distinctness_q"))` and `r sprintf("%.3f", rec_test("mastoids", "Minimal set", "distinctness_q"))`). All the subsamples are close to 1, so that this test separates little.
+
+*Representativeness.* With the CSD, `r rec_count("csd", "Full map")` indices of the full map represent their community in PREDICT as well as in the subsamples`r if (nrow(failing("csd", "Full map")) > 0) paste0(" (not ", and_list(sprintf("%s: %.3f against ≥ %.3f", nice(failing("csd", "Full map")$index), failing("csd", "Full map")$predict, failing("csd", "Full map")$q)), ")") else ""`, and `r rec_count("csd", "Minimal set")` of the minimal set represent their family`r if (nrow(failing("csd", "Minimal set")) > 0) paste0(" (not ", and_list(sprintf("%s: %.3f against ≥ %.3f", nice(failing("csd", "Minimal set")$index), failing("csd", "Minimal set")$predict, failing("csd", "Minimal set")$q)), ")") else ""`. With the mastoids, `r rec_count("mastoids", "Full map")` and `r rec_count("mastoids", "Minimal set")`.
+
+::: {.callout-note collapse="true" title="Each recommended index on PREDICT"}
+
+```{r}
+#| label: tbl-recommended-indices
+#| tbl-cap: "Each recommended index (in bold, the minimal set) with the CSD: its correlation with the other items of its community (and, for the minimal set, of its family) in the structure sample and in PREDICT, against the 2.5% quantile of the subsamples; and the community and higher-order dimension it falls in in PREDICT (numbered within PREDICT)."
+
+csd_represent <- filter(represent_table, reference == "csd") |>
+  select(set, index, structure, predict, q) |>
+  pivot_wider(names_from = set, values_from = c(structure, predict, q))
+recommended |>
+  left_join(csd_represent, by = "index") |>
+  transmute(
+    Family, Community = Label, Index = if_else(minimal, paste0("**", Index, "**"), Index),
+    `Community: structure sample` = f2(`structure_Full map`), `Community: PREDICT` = f2(`predict_Full map`), `Community: 2.5%` = f2(`q_Full map`),
+    `Family: structure sample` = if_else(minimal, f2(`structure_Minimal set`), ""), `Family: PREDICT` = if_else(minimal, f2(`predict_Minimal set`), ""), `Family: 2.5%` = if_else(minimal, f2(`q_Minimal set`), ""),
+    `PREDICT community` = structure_predict$csd$lower[index], `PREDICT dimension` = structure_predict$csd$higher[index]
+  ) |>
+  knitr::kable(align = "lllrrrrrrll")
+```
+
+:::
+
+## Summary {#summary}
+
+```{r}
+#| label: tbl-summary
+#| tbl-cap: "The tests of rules 8–12, with the result of Dortmund (eyes closed) and of PREDICT, and whether each replicates by the criterion written beforehand."
+
+dims_of <- \(m) n_distinct(m$higher[!is.na(m$higher)])
+summary_table <- bind_rows(
+  tibble(
+    Rule = "8", Test = paste0(rule8$Parameter, ", ", rule8$Length, " s"), Dortmund = rule8$Fixed, PREDICT = rule8$PREDICT, Replicates = yes_no(rule8$Replicates)
+  ),
+  tibble(
+    Rule = "9", Test = c("Short-tier indices converged by 2 s", "Medium-tier indices converged by 8 s", "Indices in another tier by rule 5"),
+    Dortmund = c(as.character(n_graded("Short")), as.character(n_graded("Medium")), "0"),
+    PREDICT = c(as.character(n_ok("Short")), as.character(n_ok("Medium")), as.character(nrow(moved))),
+    Replicates = c(sprintf("%d of %d", n_ok("Short"), n_graded("Short")), sprintf("%d of %d", n_ok("Medium"), n_graded("Medium")), "–")
+  ),
+  tibble(
+    Rule = "10", Test = c("(a) Median disattenuated ρ: CSD, mastoids, average", "(b) Below 0.50 with the CSD: agreement (κ)", "(b) Regional indices below 0.50 again", "(c) Negative frontal–posterior ρ again"),
+    Dortmund = c(
+      paste(f2(c(med10("Dortmund", "csd"), med10("Dortmund", "mastoids"), med10("Dortmund", "average"))), collapse = ", "),
+      sprintf("%d indices", sum(below_dortmund, na.rm = TRUE)), as.character(length(regional)), as.character(length(negative_dortmund))
+    ),
+    PREDICT = c(
+      paste(f2(c(med10("PREDICT", "csd"), med10("PREDICT", "mastoids"), med10("PREDICT", "average"))), collapse = ", "),
+      sprintf("%d indices (κ = %s)", sum(below_predict, na.rm = TRUE), f2(kappa10)), as.character(length(regional_again)), as.character(length(negative_again))
+    ),
+    Replicates = c(yes_no(test10a), "–", sprintf("%d of %d", length(regional_again), length(regional)), yes_no(test10c))
+  ),
+  tibble(
+    Rule = "11", Test = c("(a) Mastoids–CSD agreement vs. CSD retest", "(a) Reliability, mastoids vs. CSD", "(a) Signal quality, mastoids vs. CSD", "(b) Fail reliability or quality: the 21 vs. the others"),
+    Dortmund = c(
+      paste(f2(med11("Dortmund", "mastoids", "agreement")), "vs.", f2(med11("Dortmund", "csd", "reliability"))),
+      paste(f2(med11("Dortmund", "mastoids", "reliability")), "vs.", f2(med11("Dortmund", "csd", "reliability"))),
+      paste(f2(med11("Dortmund", "mastoids", "noise")), "vs.", f2(med11("Dortmund", "csd", "noise"))),
+      "100% vs. 0%"
+    ),
+    PREDICT = c(
+      paste(f2(med11("PREDICT", "mastoids", "agreement")), "vs.", f2(med11("PREDICT", "csd", "reliability"))),
+      paste(f2(med11("PREDICT", "mastoids", "reliability")), "vs.", f2(med11("PREDICT", "csd", "reliability"))),
+      paste(f2(med11("PREDICT", "mastoids", "noise")), "vs.", f2(med11("PREDICT", "csd", "noise"))),
+      paste(pct(share_worse[["worse_group"]]), "vs.", pct(share_worse[["others"]]))
+    ),
+    Replicates = yes_no(c(test11, test11b))
+  ),
+  tibble(
+    Rule = "12", Test = c(
+      "Agreement with Study 3, lower order (CSD)", "Agreement with Study 3, higher order (CSD)", paste0("Family: ", names(family_labels), " (CSD)"),
+      "Communities with spectral R² > 0.50", "Agreement with Study 3, lower order (mastoids)", "Agreement with Study 3, higher order (mastoids)", "Agreement between references (lower, higher)"
+    ),
+    Dortmund = c(
+      paste0("≥ ", f2(quantile_of("csd", "lower")), " (2.5% of subsamples)"), paste0("≥ ", f2(quantile_of("csd", "higher"))), rep("Holds", 3),
+      sprintf("%d of %d", sum(s3_spectral > 0.5), length(s3_spectral)),
+      paste0("≥ ", f2(quantile_of("mastoids", "lower"))), paste0("≥ ", f2(quantile_of("mastoids", "higher"))),
+      paste(f2(c(median_of("between", "lower"), median_of("between", "higher"))), collapse = ", ")
+    ),
+    PREDICT = c(
+      f2(agreement_predict$csd[["lower"]]), f2(agreement_predict$csd[["higher"]]), if_else(families_predict$csd, "Holds", "Does not hold"),
+      sprintf("%d of %d", sum(spectral_lower > 0.5), length(spectral_lower)),
+      f2(agreement_predict$mastoids[["lower"]]), f2(agreement_predict$mastoids[["higher"]]),
+      paste(f2(between_predict[c("lower", "higher")]), collapse = ", ")
+    ),
+    Replicates = c(yes_no(test12$csd), yes_no(families_predict$csd), "–", yes_no(test12$mastoids), "–")
+  )
+)
+knitr::kable(summary_table, align = "lllll")
+```
+
+*Dortmund*: for rule 8, the parameters fixed in Studies 1–3; for rule 12, the 2.5% quantile of the agreement of the subsamples, the criterion of the test, and for the agreement between references, the median of the subsamples.
+
+```{r}
+#| label: summary-text
+
+decided <- filter(summary_table, Replicates %in% c("Yes", "No"))
+failed <- filter(decided, Replicates == "No")
+```
+
+Of the `r nrow(decided)` tests of rules 8–12 with a yes-or-no criterion, written before PREDICT was processed, `r sum(decided$Replicates == "Yes")` replicate. The others are counts, reported against those of Dortmund. The tests that do not replicate are:
+
+```{r}
+#| label: summary-failed
+#| results: asis
+
+cat(paste0("- Rule ", failed$Rule, ": ", failed$Test, "\n"), sep = "")
+```
+
+```{r}
+#| label: summary-recommended
+
+added <- tests_recommended |>
+  select(reference, set, Coverage = coverage_ok, Distinctness = distinctness_ok) |>
+  pivot_longer(c(Coverage, Distinctness), names_to = "test", values_to = "ok")
+added_failed <- filter(added, !ok)
+```
+
+The recommended indices were tested by rule 14, added after these results were seen (@tbl-recommended-tests). Of its `r nrow(added)` tests of coverage and distinctness (the full map and the minimal set, with the CSD and the mastoids), `r sum(added$ok)` replicate`r if (nrow(added_failed) > 0) paste0("; not ", and_list(paste0(str_to_lower(added_failed$test), " (", str_to_lower(added_failed$set), ", ", references[added_failed$reference], ")"))) else ""`. With the CSD, `r rec_count("csd", "Full map")` indices of the full map and `r rec_count("csd", "Minimal set")` of the minimal set still represent their community or family.
+
+## Paper Figures {#paper-figures}
+
+The figure and the numbers of the paper's Study 4 are made and saved here, in `paper/figures/` (`replication.pdf` and `.png`, and `replication.rds`), since the paper cannot compute them when it is rendered (the bootstrap and the benchmark take about 20 min). Render this report, after `3_structure.qmd`, before the paper.
+
+```{r}
+#| label: fig-paper-replication
+#| fig-cap: "The structure and the recommended indices on PREDICT (red), against 100 subsamples of the structure sample of the same size (histograms; dashed: their 2.5% quantile), as in the paper (`paper/figures/replication`). Agreement: adjusted Rand index of the communities and of the dimensions with those of Study 3. Coverage: median adjusted R² of the other items explained by the recommended indices. Distinctness: correlation of the correlations between the recommended indices with those of the structure sample."
+#| fig-width: 10
+#| fig-height: 4
+
+statistic_levels <- c("Agreement: communities", "Agreement: dimensions", "Coverage: full map", "Coverage: minimal set", "Distinctness: full map", "Distinctness: minimal set")
+as_statistic <- \(stat, set) factor(paste0(str_to_title(stat), ": ", str_to_lower(set)), levels = statistic_levels)
+agreement_statistic <- \(level) factor(if_else(level == "lower", statistic_levels[1], statistic_levels[2]), levels = statistic_levels)
+paper_benchmark <- bind_rows(
+  benchmark_table |>
+    filter(reference != "between") |>
+    pivot_longer(c(lower, higher), names_to = "level") |>
+    transmute(reference, statistic = agreement_statistic(level), value),
+  results_recommended |>
+    filter(dataset == "Subsample") |>
+    pivot_longer(c(coverage, distinctness), names_to = "stat") |>
+    transmute(reference, statistic = as_statistic(stat, set), value)
+)
+paper_predict <- bind_rows(
+  list_rbind(map(references_12, \(ref) tibble(reference = ref, level = c("lower", "higher"), value = unname(agreement_predict[[ref]][c("lower", "higher")])))) |>
+    transmute(reference, statistic = agreement_statistic(level), value),
+  results_recommended |>
+    filter(dataset == "PREDICT") |>
+    pivot_longer(c(coverage, distinctness), names_to = "stat") |>
+    transmute(reference, statistic = as_statistic(stat, set), value)
+)
+label_reference <- \(x) factor(references[x], levels = c("CSD", "Linked mastoids"))
+paper_replication <- ggplot(mutate(paper_benchmark, reference = label_reference(reference)), aes(x = value)) +
+  geom_histogram(bins = 20, fill = "grey75") +
+  geom_vline(data = \(d) summarise(d, q = quantile(value, 0.025), .by = c(reference, statistic)), aes(xintercept = q), linetype = "dashed", linewidth = 0.4) +
+  geom_vline(data = mutate(paper_predict, reference = label_reference(reference)), aes(xintercept = value), color = "#F44336", linewidth = 0.9) +
+  facet_grid(reference ~ statistic, scales = "free_x", labeller = label_wrap_gen(width = 14)) +
+  scale_x_continuous(breaks = scales::breaks_pretty(n = 3)) +
+  labs(x = NULL, y = "Subsamples") +
+  theme_modern() +
+  theme(strip.text = element_text(size = 8), axis.text = element_text(size = 7), panel.spacing.x = unit(0.8, "lines"))
+paper_replication
+
+dir.create("../paper/figures", showWarnings = FALSE)
+ggsave("../paper/figures/replication.pdf", paper_replication, width = 10, height = 4, device = cairo_pdf)
+ggsave("../paper/figures/replication.png", paper_replication, width = 10, height = 4, dpi = 300, bg = "white")
+```
+
+```{r}
+#| label: paper-results
+
+replication <- list(
+  # Data
+  n_recordings = nrow(qc), n_day0 = length(day0), n_day2 = length(day2), n_pairs = length(intersect(day0, day2)),
+  excluded = select(filter(qc, excluded), participant_id, acquisition, error), day2_only = sort(setdiff(day2, day0)),
+  qc = c(
+    interpolated = median(kept$prop_interpolated), rejected = median(kept$prop_epochs_rejected),
+    interpolated_dortmund = median(qc_dortmund$prop_interpolated, na.rm = TRUE), rejected_dortmund = median(qc_dortmund$prop_epochs_rejected, na.rm = TRUE)
+  ),
+  n_channels = length(channels), region_n = c(region_n), channels_missing = setdiff(channels_dortmund, channels),
+  n_calibration = length(calibration_ids), n_structure = s3$n,
+  # Rule 8
+  rule8 = rule8, plateau = plateau_table, delay_samples = delay_samples,
+  # Rule 9
+  tiers = select(tiers_predict, Index, Tier, Length, converged, Tier_predict, r, lower, Replicates), long_at = long_at,
+  reliability = reliability_index, reliability_medians = reliability_medians,
+  # Rule 10
+  rule10 = list(
+    medians = medians10, kappa = kappa10, below_predict = sum(below_predict, na.rm = TRUE), below_dortmund = sum(below_dortmund, na.rm = TRUE),
+    regional = regional, regional_again = regional_again, negative = negative_dortmund, negative_again = negative_again,
+    csd = select(csd_predict, Index, r, disattenuated), test_a = test10a, test_c = test10c
+  ),
+  # Rule 11
+  rule11 = list(medians = medians11, tests = test11, share_worse = share_worse, test_b = test11b, passing_mastoids = passing_predict("mastoids"), passing_average = passing_predict("average")),
+  # Rule 12
+  ega = ega_table(boot_predict), reproduced = reproduced, agreement = agreement_predict, between = between_predict,
+  membership = structure_predict, # The community and dimension of each item in PREDICT, by reference
+  benchmark = benchmark_table |>
+    pivot_longer(c(lower, higher), names_to = "level") |>
+    summarise(q = quantile(value, 0.025, names = FALSE), median = median(value), .by = c(reference, level)),
+  tests12 = test12, families = families_predict, family_share = family_share, split = split_communities,
+  spectral = list(lower = spectral_lower, higher = spectral_higher, n_complete = n_complete),
+  # Rules 13-14 (added after the results of rules 8-12 were seen)
+  recommended = recommended, tests_recommended = tests_recommended, represent = represent_table, represent_count = represent_count,
+  # All the tests
+  summary = summary_table
+)
+saveRDS(replication, "../paper/figures/replication.rds")
+str(replication, max.level = 1, give.attr = FALSE)
+```
