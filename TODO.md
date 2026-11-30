@@ -1,4 +1,4 @@
-# TODO: Studies 1 and 2
+# TODO: Studies 1, 2 and 4
 
 Written on 2026-11-24, to pick up the work with a new agent. Read first: the Framing and the 2026-11-24 section of [AGENTS.md](AGENTS.md), and [analysis/rules.md](analysis/rules.md). Remove an item once it is done (and record what was done in `AGENTS.md`, as usual).
 
@@ -47,6 +47,28 @@ The paper (Study 1: Method *Width of Fuzzy Entropy* and the two indices in *Wind
 1. **The paper's Study 2:** its Method and Results have rules 6 and 7 since 2026-11-26 (`fig-disattenuated`, `fig-references`; the rule 7 change and the reading of rule 6 reported as decided after the data), and its Discussion was drafted on 2026-11-26 from the outline in its comment (reference and scalp uniformity, what vs. how well, the structure left to Study 3, practice, limits), with inline values. To be read by the user.
 2. **`3_structure.qmd`:** done on 2026-11-26 and 2026-11-27 (AGENTS.md): the tier features of `ds005385_tiers`, and the frontal and posterior items of the 13 regional indices (rule 7, on the calibration sample), with both references; 96 items, 88 after the redundancy step; rendered on the 108.
 3. **Possibly** an EGA with the channels as items (not planned).
+
+## Study 4: replication on PREDICT (set up on 2026-11-29)
+
+The user's request: a short Study 4 that replicates the main findings on an independent open dataset. The user chose PREDICT ([ds005486](https://openneuro.org/datasets/ds005486)); details of the dataset and the code are in `AGENTS.md` (2026-11-29), and the rules in `rules.md` (*Study 4*, rules 8–12). Steps:
+
+1. **The rules:** confirmed by the user on 2026-11-29. These include:
+   - day 2 as the retest;
+   - 180 s of the rest;
+   - the benchmark of the structure: 100 subsamples of the structure sample of PREDICT's size.
+2. **The run** (launched on 2026-11-29: preprocessing 11862516, passes 11862517–11862522, combine 11862523, summary 11862524; check with `./hpc progress`, then pull with `./hpc pull ds005486`) (about 6 h of CPU per recording, from the calibration runs, so about 1,900 CPU-hours for 301 recordings; overnight on `general`, one recording per 1-CPU task). The preprocessing pass has 10 GB per CPU for the 25-kHz files (6.7 GB at peak in the test of sub-001, day 0, job 11862500, whose caches the run reuses); the combine has 4 × 24G, as for the 432 calibration recordings. The tier functions are not the stage-1 ones: `embedding_tiers`, `complexity_tiers` and `complexity_long_tier` are not needed.
+   ```
+   CEEG_SHARDS=301 CEEG_CPUS=1 CEEG_MEM_PER_CPU=10G CEEG_COMBINE_MEM_PER_CPU=24G CEEG_OUT=data/features/ds005486 bash analysis/server/hpc passes 'complexity_by_length:4G' 'embedding_by_length complexity_added:4G' 'complexity_fuzzy complexity_rcmse:4G' 'tier_short:4G' 'tier_medium tier_long:4G' 'band_power spectral_parameters signal_quality delay_curve embedding_features:4G' -- --dataset ds005486 --session ses-00 ses-02
+   ```
+   Then `./hpc pull ds005486` (which brings `features_windows.csv.gz`, not the epoch-level file).
+
+   **Done on 2026-11-30, except for two recordings and the summary.** sub-054 and sub-055 (day 0) failed because their headers name other files, and the summary failed on the missing 24-s Katz column. Both are fixed (`AGENTS.md`, 2026-11-30). The two recordings were resubmitted alone (jobs 11865145–11865158), followed by a combine of all 301 recordings (11865159) and the summary (11865160). Once the summary is done, pull with `./hpc pull ds005486`. Expect 300 recordings: sub-020 day 0 stays excluded.
+3. **`analysis/4_replication.qmd`**, a short report applying rules 8–12 with the functions of `tiers.R`, `figures.R` and `3_structure.qmd` (to be moved to a shared file where needed). Reading PREDICT:
+   - the task `rest` is the eyes closed;
+   - `ses-00` stands for `pre` and `ses-02` for `post` (the `acquisition` of `tiers.R`);
+   - the session is read as "00"/"02" or 0/2 depending on the reader.
+   The comparisons need Study 3's items, communities and solutions, from `paper/figures/structure.rds` or a file saved by `3_structure.qmd`.
+4. **The paper's Study 4:** a short Method (dataset, what is fixed) and Results (one paragraph per rule, a table of the replication tests), and a sentence in the Introduction and the General Discussion. Cite the PREDICT protocol and results papers (check them on Crossref).
 
 ## Conventions
 

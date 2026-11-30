@@ -1126,7 +1126,7 @@ main_tree |>
 
 ## Interpretation {#interpretation}
 
-What do the communities and dimensions of the main structure measure? Labels are proposed here (2026-11-28), from what the indices of a community compute, from the spectral and signal-quality features that its score follows ([External markers](#external-markers)), and from where its indices fall in the other structures ([Invariance](#invariance), [Sensitivity analysis](#sensitivity)). They are a reading of the structure, written after seeing it and to be discussed, and not a result. A label names what the indices do to the signal, in the direction in which most of them are scored, rather than a property of the brain.
+What do the communities and dimensions of the main structure measure? Labels are proposed here (2026-11-28; revised 2026-11-29), from what the indices of a community compute, from the spectral and signal-quality features that its score follows ([External markers](#external-markers)), and from where its indices fall in the other structures ([Invariance](#invariance), [Sensitivity analysis](#sensitivity)). They are a reading of the structure, written after seeing it and to be discussed, and not a result. A label names what the indices do to the signal, in the direction in which most of them are scored, rather than a property of the brain.
 
 ```{r}
 #| label: interpretation
@@ -1140,17 +1140,17 @@ anchors <- tribble(
   ~index, ~label, ~family, ~computes,
   "Fractal_LL", "Roughness", "Aperiodic", "How far the signal moves between consecutive samples (4 ms), for its amplitude: line length, Katz, Sevcik, mobility, binary irregularity",
   "Fractal_DFA", "Persistence", "Aperiodic", "Scaling exponent of the fluctuations over 40–200 ms: how long a deviation lasts",
-  "Complexity_RQAE_L", "Recurrence", "Aperiodic", "Length of the diagonal and vertical lines of the recurrence plot: how long the trajectory stays predictable, or trapped",
+  "Complexity_RQAE_L", "Recurrence duration", "Aperiodic", "Length of the diagonal and vertical lines of the recurrence plot, at a fixed recurrence rate (1%): how long the trajectory stays close to an earlier one, or trapped in a state, rather than how often it recurs",
   "Complexity_RQAE_WEn", "Recurrence times", "Aperiodic", "Time before the trajectory comes back to a state, and its entropy; the divergence of neighbouring trajectories",
-  "Complexity_Hjorth", "Timescale", "Aperiodic", "Slowness of the signal: the delay at which it decorrelates, Hjorth's complexity; the dimensions from the dispersion and from the slope of the spectrum reversed",
+  "Complexity_Hjorth", "Slowness", "Aperiodic", "How slowly the signal changes: the delay at the first minimum of the mutual information, Hjorth's complexity; the dimensions from the dispersion and from the slope of the spectrum reversed",
   "Entropy_SampEn", "Unpredictability", "Unpredictability", "Probability that vectors that match over 4 points (84 ms) no longer match at the next one: sample entropy and its relatives",
-  "Entropy_DiffEn", "Distribution shape", "Unpredictability", "Spread of the amplitudes, and of the points in state space, of a standardized window: differential and grid entropy, correlation dimension; Fisher–Shannon information reversed",
+  "Entropy_DiffEn", "Normality", "Unpredictability", "How close to a normal distribution the values of a standardized window are (a normal distribution has the largest differential entropy for a given variance, and the smallest Fisher–Shannon information), and how evenly they fill state space: differential and grid entropy, correlation dimension; Fisher–Shannon information reversed",
   "Entropy_SVDEn", "Pattern diversity", "Embedding diversity", "How evenly the embedded vectors use the directions and the amplitude classes available: SVD, dispersion and symbolic dynamic entropy; Fisher information and the similarity of consecutive vectors reversed",
   "Embedding_FNN_Floor", "Unfolding", "Embedding diversity", "False neighbours left at the chosen dimension, and how fast they fall: how much the signal fills the embedding space",
   "Entropy_PermEn_Frontal", "Frontal ordinal entropy", "Embedding diversity", "Diversity of the rank orders of 4 points 28 ms apart, in the frontal channels",
   "Entropy_PermEn_Posterior", "Posterior ordinal entropy", "Alpha rhythmicity", "The same, in the posterior channels",
   "Entropy_CPEn_Posterior", "Posterior conditional ordinal entropy", "Alpha rhythmicity", "The same, given the preceding rank order",
-  "Entropy_BubbEn", "Sorting and angular entropy", "Alpha rhythmicity", "Number of swaps that sort the embedded vectors (bubble entropy); the entropy of the angles between them reversed",
+  "Entropy_BubbEn", "Alpha–delta balance", "Alpha rhythmicity", "No common computation: the swaps that sort the embedded vectors (bubble entropy), the decorrelation time; the entropy of the angles between the vectors reversed. Named after what its score follows: it rises with relative delta power and falls with relative alpha power",
   "Entropy_PhasEn", "Increment patterns", "Increments", "Distribution of the slopes between successive points, and of their changes: slope and phase entropy",
   "Fractal_PFD", "Extrema density", "Increments", "Number of local extrema (Petrosian), with the regularity of the intervals between them (attention entropy) reversed; the shape of the multifractal spectrum",
   "Entropy_IncrEn_Posterior", "Posterior increments", "Increments", "Entropy of the signs and sizes of the increments, in the posterior channels; the fluctuation of the multifractal spectrum reversed",
@@ -1158,7 +1158,7 @@ anchors <- tribble(
 )
 higher_anchors <- tribble(
   ~index, ~label, ~reading,
-  "Fractal_LL", "Aperiodic dynamics", "Smooth and persistent against rough: the steepness of the spectrum",
+  "Fractal_LL", "Smoothness", "Smooth and persistent against rough: the steepness of the spectrum",
   "Entropy_PermEn_Posterior", "Arrhythmicity", "Absence of a dominant (alpha) rhythm",
   "Entropy_SVDEn", "Fast-activity diversity", "Variety of the patterns at the scale of the embedding (28–84 ms): the share of beta, and transients"
 )
@@ -1301,11 +1301,11 @@ imap(solutions, \(membership, name) {
 
 What recurs across the structures (@tbl-interpretation-solutions) is five families of communities rather than three dimensions:
 
-- **Aperiodic.** Roughness, persistence, recurrence, recurrence times and timescale share a dimension in every structure. Their scores are close to collinear, in opposite directions (rough against persistent and recurrent), and follow the aperiodic exponent.
+- **Aperiodic.** Roughness, persistence, recurrence duration, recurrence times and slowness share a dimension in every structure. Their scores are close to collinear, in opposite directions (roughness against persistence and recurrence duration), and follow the aperiodic exponent.
 - **Embedding diversity.** Pattern diversity and unfolding share a dimension in every structure. The frontal ordinal entropies are with them with the eyes closed, and apart with the eyes open.
-- **Alpha rhythmicity.** The two communities of posterior ordinal entropies share a dimension in every structure, which is never that of the aperiodic or of the embedding-diversity family. Bubble and angular entropy are with them with the eyes closed only, when alpha dominates.
+- **Alpha rhythmicity.** The two communities of posterior ordinal entropies share a dimension in every structure, which is never that of the aperiodic or of the embedding-diversity family. The alpha–delta balance (bubble and angular entropy) is with them with the eyes closed only, when alpha dominates.
 - **Increments.** Increment patterns, extrema density and posterior increments, which are computed from the differences between successive points or from their extrema, share a dimension with all participants and with the mastoids and the eyes closed. The main structure splits them between two dimensions.
-- **Unpredictability.** Sample entropy and its relatives are with the aperiodic family in the main structure and with the mastoids, and apart from it, with distribution shape, with all participants and partly with the CSD and the eyes open. Distribution shape is with embedding diversity with the mastoids. It is the least settled family.
+- **Unpredictability.** Sample entropy and its relatives are with the aperiodic family in the main structure and with the mastoids, and apart from it, with normality, with all participants and partly with the CSD and the eyes open. Normality is with embedding diversity with the mastoids. It is the least settled family.
 
 Temporal asymmetry belongs to none of them.
 
@@ -1313,9 +1313,9 @@ Temporal asymmetry belongs to none of them.
 
 - **Regions.** The frontal and posterior values of the ordinal entropies are in different dimensions. The posterior ones follow relative alpha power (r = `r label_r("Posterior ordinal entropy", "Freqband_RelPower_Alpha")`), the frontal ones relative beta power (r = `r label_r("Frontal ordinal entropy", "Freqband_RelPower_Beta")`): the same algorithm reads the rhythm that dominates each region, rather than two properties of the signal.
 - **Timescale.** The families may reflect the timescale at which an index reads the signal. The indices computed on consecutive samples (4 ms: line length, Katz, mobility, Lempel-Ziv) follow the fastest activity and the slope of the spectrum. Those computed on vectors of points 28 ms apart (the ordinal and symbolic entropies, the false neighbours) follow the beta and alpha rhythms, whose periods these vectors span. The delay chosen in the [first report](1_parameters.html) would then decide which part of the spectrum an index reads. This is a hypothesis, and not a clean rule: recurrence quantification and sample entropy use the same vectors and follow the slope of the spectrum.
-- **Beyond the spectrum.** Temporal asymmetry cannot follow the spectral features, since a signal and its time-reversed copy have the same power spectrum, but it is also the community whose indices are the least tied together (@tbl-ega-items). Distribution shape follows the variability of the amplitude across epochs (r = `r label_r("Distribution shape", "Quality_AmplitudeVariability")`), so it may reflect artefacts or the non-stationarity of the amplitude as much as the dynamics. Whether a structure remains once the spectrum is removed (the structure of the residuals of the indices, or of phase-randomized surrogates) is not tested here.
-- **Noise.** The scores that the signal-quality features explain most (R²) are `r label_list(transmute(slice_max(interpretation, Quality, n = 3), Label, value = Quality))`: through the amplitude variability for distribution shape, and through the kurtosis (transients) for the embedding-diversity family.
-- **Windows.** The communities partly follow the tiers (@tbl-interpretation-markers): the indices of roughness are all computed in 2-s windows, those of distribution shape in 8- and 16-s windows, and those of temporal asymmetry in 16-s windows. The tiers follow what the indices estimate (a distribution needs long windows), so the two cannot be told apart here, but indices computed in the same windows also share their noise.
+- **Beyond the spectrum.** Temporal asymmetry is not determined by the spectrum, since a signal and its time-reversed copy have the same power spectrum. Its score still follows relative alpha power (r = `r label_r("Temporal asymmetry", "Freqband_RelPower_Alpha")`), which an alpha rhythm whose rises and falls differ in steepness could explain. It is also hardly a community: its indices are the least tied together (@tbl-ega-items). The time irreversibility and the up–down balance change sign when the signal is inverted (rises become falls), unlike the rotational asymmetry (which compares each pattern of 3 samples with its rotation by 180°, i.e., reversed in time and inverted). Their sign therefore depends on the polarity of a source at the electrode, which differs between frontal and posterior sites for a dipolar source and changes with the reference. This could explain why their frontal and posterior values correlate negatively (in the [second report](2_location.html), with the CSD and with the average reference), and why the frontal and posterior up–down balance load in opposite directions here, while the two rotational asymmetries load in the same one. Their absolute value would then be the measure of asymmetry that does not depend on the polarity; this is a hypothesis, not tested here. Normality follows the variability of the amplitude across epochs (r = `r label_r("Normality", "Quality_AmplitudeVariability")`): in a standardized window of 8–16 s, changes of the amplitude between its epochs make the distribution of its values heavier-tailed than a normal one. It may therefore reflect artefacts or the non-stationarity of the amplitude as much as the dynamics. Whether a structure remains once the spectrum is removed (the structure of the residuals of the indices, or of phase-randomized surrogates) is not tested here.
+- **Noise.** The scores that the signal-quality features explain most (R²) are `r label_list(transmute(slice_max(interpretation, Quality, n = 3), Label, value = Quality))`: through the amplitude variability for normality, and through the kurtosis (transients) for the embedding-diversity family. The signal-quality features explain almost as much of the score of fast-activity diversity (R² = `r sprintf("%.2f", higher_table$Quality[higher_table$Label == "Fast-activity diversity"])`) as the spectral ones (`r sprintf("%.2f", higher_table$Spectral[higher_table$Label == "Fast-activity diversity"])`): with the CSD, part of its beta power may come from muscle activity, and part of its kurtosis from transients, of the brain or not.
+- **Windows.** The communities partly follow the tiers (@tbl-interpretation-markers): the indices of roughness are all computed in 2-s windows, those of normality in 8- and 16-s windows, and those of temporal asymmetry in 16-s windows. The tiers follow what the indices estimate (a distribution needs long windows), so the two cannot be told apart here, but indices computed in the same windows also share their noise.
 
 For the recommendations, this would argue for one index per family rather than per community, and for saying, for each, which spectral feature it mostly re-expresses.
 
@@ -1481,7 +1481,7 @@ study3 <- list(
   markers = c(
     posterior_ordinal_alpha = marker_r(interpretation$score[[labelled("Posterior ordinal entropy")]])[["Freqband_RelPower_Alpha"]],
     frontal_ordinal_beta = marker_r(interpretation$score[[labelled("Frontal ordinal entropy")]])[["Freqband_RelPower_Beta"]],
-    shape_amplitude = marker_r(interpretation$score[[labelled("Distribution shape")]])[["Quality_AmplitudeVariability"]]
+    normality_amplitude = marker_r(interpretation$score[[labelled("Normality")]])[["Quality_AmplitudeVariability"]]
   ),
   # Invariance and sensitivity
   invariance = invariance_table,

@@ -49,3 +49,50 @@ Written on 2026-11-25 (the user's decisions), after the calibration data were in
   - *Flagging:* the pairs of items flagged by UVA (weighted topological overlap ≥ 0.25) in all conditions and references.
   - *Indices, not items* (changed on 2026-11-27, the user's decision, since the recommendations name indices): two indices are redundant when all their corresponding items are (frontal with frontal and posterior with posterior for two regional indices; each item of a regional index with the single item of a uniform one). Redundant pairs that share an index form a set, and an index that is dropped loses all its items. Until then, the items were judged one by one, so that a regional index could keep one of its two items (on the calibration sample, RCMSEn kept its posterior item, redundant with that of MSEn in 3 of the 4 matrices only, and lost its frontal one).
   - *Choosing,* in each set, in this order: the eligible indices are those whose test–retest reliability (for a regional index, the mean of its two items) is within 0.05 of the best; of those, the one with the fewest settings; then the one at least twice as fast as the others (median time per 8-s window, `time_indices.py`); then the index the others are computed from (CJS from permutation entropy, Fisher–Shannon information from entropy power, NCCE from CCE, Hjorth's complexity from its mobility); then, arbitrarily, the fastest. (Changed on 2026-11-27, the user's decision: until then, ties were broken by any difference of time, which decided within the noise of the timing, e.g., CJS over permutation entropy, 1.42 against 1.75 ms, and entropy power over Fisher–Shannon information, 3.09 against 3.22 ms.)
+
+## Study 4: replication on an independent dataset
+
+Proposed on 2026-11-29 (Claude's proposal, from the user's request for a short study that replicates the main findings on an independent open dataset) and confirmed by the user the same day, before PREDICT was processed (only one recording had been preprocessed, to test the pipeline: sub-001, day 0, its band power and signal quality, not looked at beyond its preprocessing). Everything that Studies 1–3 decided is applied unchanged: nothing is estimated, chosen or tuned again on PREDICT. The question is whether the findings the recommendations rest on hold in another lab, with other amplifier settings, in another population. Each test compares PREDICT with the result of the same rule on the Dortmund recordings with the eyes closed (PREDICT has no eyes open), and is reported whatever its result.
+
+### Data
+
+- **Dataset:** PREDICT ([ds005486](https://openneuro.org/datasets/ds005486), CC0; the protocol is Seminowicz et al., 2020, the results are in *JAMA Neurology*): healthy adults aged 18–44 without chronic pain, in a study of sensitivity to pain, at one site (Neuroscience Research Australia, Sydney). 5 min of rest with the eyes closed, 63 channels (Brain Products actiCAP slim, at 5 or 25 kHz), with the online reference at FCz (the sidecars say "common"; the channels around FCz have the smallest amplitude), added back as in Dortmund. 159 participants: 157 have a day-0 recording.
+- **Recordings:** day 0 (`ses-00`) is the main recording, the analogue of the recordings before the battery. Day 2 (`ses-02`, 144 participants) gives the test–retest reliability, the analogue of the recordings after the battery. Day 5 is not used. In PREDICT, nerve growth factor is injected into the right masseter at the end of the day-0 and day-2 sessions. The day-0 rest is therefore before any injection, and the day-2 rest 2 days after the first one, with a sore jaw muscle. Its retest is 2 days apart (2 h in Dortmund) and may be less reliable, mostly in the temporal channels (reported as a limit).
+- **Segment:** each file starts with a calibration (eye movements, jaw clench), and the rest is between two markers. `rest_segment()` of `make_features.py` takes the longest span between consecutive markers, or between the last one and the end of the file when the end marker is missing (436 of the 445 files have exactly two markers). Of the rest (306–445 s), the first 184 s are read, and the preprocessing keeps 180 s after the first 2 s, as in Dortmund, so that a recording has the same number of windows. A recording whose rest is shorter is excluded: only sub-020, day 0, whose single marker ends it.
+- **Preprocessing and features:** those of Studies 1–3, unchanged (`PARAMS`, NeuroKit2 a8fa749):
+  - the functions of the calibration run: the indices by length at 1–16 s, the parameters by length, FuzzyEn and RCMSEn, and the parameters in the 8-s windows;
+  - the tier functions, in all channels;
+  - the spectral and signal-quality features.
+- **Channels:** PREDICT has no PO9 and PO10, and has AFz. AFz stays in the preprocessing and the CSD, but the means across channels take the 61 channels of Dortmund's 63 that PREDICT has. The posterior region (rule 7) therefore has 17 channels rather than 19; the frontal one has the same 15. The 19 channels of the 10–20 system are all there.
+- **Population:** younger adults (18–44, mean about 25, against 20–70 in Dortmund). The replication therefore tests the eyes-closed findings in another age range, which is a test of generality as well as of replication.
+
+### What is tested
+
+8. **Parameters (Study 1).** Rules 1–3b are applied to PREDICT (both recordings, the three references). They replicate when they give the parameters of `PARAMS["tier_indices"]`:
+   - a delay of 7 samples at the three tier lengths;
+   - *m* = 4 at 2 and 8 s and *m* = 5 at 16 s (with the plateau's dependence on the length, *m* = 3 at 1 s and *m* = 5 from 12 s, reported);
+   - tolerances within 0.05 SD of 0.68, 0.51 and 0.60 SD;
+   - FuzzyEn's width within 0.05 SD of 0.26 SD at 8 s.
+9. **Tiers (Study 1).** Rule 4 is applied to PREDICT: the convergence against 16 s and its bootstrap bound, with one condition, two recordings and three references. The tier of an index replicates when the index has converged at the length of its tier (2 s for the short tier, 8 s for the medium one). Reported:
+   - the number of the 68 short- and medium-tier indices for which it does;
+   - the indices that rule 5 would put in another tier, shorter or longer;
+   - the convergence of the 10 long-tier indices at 8 and 12 s;
+   - the reliability of each index at its tier (split-half, and test–retest, day 0 against day 2), against Dortmund's.
+   With 157 participants rather than 108, the bootstrap interval is narrower, so a slightly lower point estimate passes; the point estimates are reported too.
+10. **Regional values (Study 2, rule 7).** Rule 7 is applied with the eyes closed only: the disattenuated correlation between the frontal and posterior means on day 0, with the reliabilities of day 0 against day 2. Three results replicate when:
+    - (a) the median across indices is lower with the CSD than with the linked mastoids and the average reference (Dortmund, eyes closed: 0.49 against 0.98 and 0.99);
+    - (b) the indices below 0.50 with the eyes closed are those below 0.50 with the eyes closed in Dortmund (42, among them the 13 regional indices), reported as their agreement (Cohen's κ) and as the number of the 13 that are below 0.50 again;
+    - (c) the 7 indices whose frontal and posterior values correlated negatively with the eyes closed (UDB, Trev, CREn, IncrEn, RotAsym, MSEn, CWPEn; not disattenuated) do so again.
+11. **References (Study 2, rule 6).** Rule 6 is applied with the eyes closed (day 0; reliabilities of day 0 against day 2). Two results replicate when:
+    - (a) the mastoid values agree with the CSD values about as much as the CSD values agree with themselves on retest (medians across indices within 0.10 of each other), are about as reliable (medians within 0.05), and follow the signal quality no more (median largest |ρ| at most 0.10 above the CSD's), so that the two references measure different things rather than one measuring worse;
+    - (b) the 21 indices that the mastoids measure less well (they fail the reliability or noise criterion) fail one of them more often than the other 57, reported as the two proportions.
+12. **Structure (Study 3).** The items are the 87 of Study 3: the indices kept by its redundancy step, the 13 regional indices with their two items, and the 5 embedding features. The redundancy step is not run again. The structure uses day 0, the eyes closed and the CSD, with the bootstrapped hierarchical EGA of Study 3 (*Fixed beforehand for Study 3*), and is compared with Study 3's (eyes closed, CSD):
+    - *Agreement:* the adjusted Rand index between PREDICT's lower-order communities and Study 3's, and between their higher-order dimensions.
+    - *Benchmark:* the same agreement for 100 random subsamples of the structure sample of PREDICT's size (participants drawn without replacement, seed 42), i.e., what a sample of that size from Dortmund's population gives. The structure replicates when PREDICT's agreement is not below the 2.5% quantile of the subsamples'.
+    - *Families:* the three families that shared a higher-order dimension in all five structures of Study 3:
+      - smoothness (roughness, persistence, recurrence duration, recurrence times, slowness);
+      - pattern diversity with unfolding;
+      - the two posterior ordinal entropies.
+      Each replicates when its communities (Study 3's, by their items) have the same higher-order dimension in PREDICT, the dimension of most of each community's items. The ordinal entropies must be in another dimension than the other two families (the checks of the paper's Study 3). The proportion of the benchmark subsamples in which each holds is reported.
+    - *Spectrum:* the share of the variance of the scores of PREDICT's communities and dimensions explained by the 10 spectral features (the linear model of Study 3), against Study 3's (more than half for 15 of the 17 communities).
+    - *References:* the same with the linked mastoids, and the agreement between PREDICT's two structures (Study 3's invariance between references).

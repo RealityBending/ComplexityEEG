@@ -50,7 +50,7 @@ plot_lengths <- function(data, parameter, facet, ...) {
   data |>
     select(task, reference, matches(paste0("^", parameter, "_\\d+s$"))) |>
     pivot_longer(-c(task, reference), names_to = "length", names_pattern = "_(\\d+)s$", names_transform = as.integer) |>
-    filter(!is.na(value)) |>
+    filter(!is.na(value), length %in% lengths) |> # Not the 24- and 32-s estimates of the long tier (embedding_tiers())
     mutate(length = factor(length, levels = lengths)) |>
     ggplot(aes(x = length, y = value, color = reference, fill = reference)) +
     ggdist::stat_halfeye(
@@ -82,7 +82,7 @@ plot_parameters <- function(data, shown_reference = "CSD") {
     scale_y_log10() +
     labs(x = "Delay (ms)", y = "Mutual information")
   curve_dimension <- curves(get_curves(shown, "QC_FNN_m", "Dimension_Plateau", floor = TRUE), params$complexity$dimension, side = \(...) ggside::geom_xsidehistogram(..., binwidth = 0.5, center = 0)) +
-    scale_x_continuous(breaks = seq(1, params$embedding$dimension_max, by = 2)) +
+    scale_x_continuous(breaks = seq_len(params$embedding$dimension_max)) + # Every dimension, so that the chosen one is labelled
     scale_y_continuous(labels = scales::label_percent()) +
     labs(x = "Dimension (m)", y = "False neighbours")
   curve_tolerance <- curves(get_curves(shown, "QC_ApEn_r", "Embedding_Tolerance", scale = 0.01), params$complexity$tolerance) +

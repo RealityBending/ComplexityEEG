@@ -40,10 +40,14 @@ def summarise(rows, keys, n_epochs, channels):
     medians = rows[columns].groupby([*groups, rows["channel"]], sort=False, dropna=False).median()
     values = medians.groupby(level=[*keys, "half"], sort=False, dropna=False).mean()
 
-    # The rows that start a window of a length are those of an index defined in all windows: Katz's dimension, or,
-    # in a run without it (e.g., ds005385_fuzzy, 2026-11-25), fuzzy entropy (defined whatever the window)
-    marker = next(m for m in ("KFD", "FuzzyEn_n2_m4") if any(c.startswith(f"Length_{m}_") for c in columns))
-    starts = {L: rows[f"Length_{marker}_{L}s"].notna() for L in sorted(set(length.values()), key=int)}
+    # The rows that start a window of a length are those where an index of that length is defined. Until 2026-11-30,
+    # those of Katz's dimension or fuzzy entropy, which are defined in every window (the same rows), but a run need
+    # not have them at every length (ds005486 has no Katz's dimension at 24 and 32 s, where only complexity_added()
+    # computes indices; in Dortmund, complexity_tiers() computed it there)
+    by_length = {}
+    for c in columns:
+        by_length.setdefault(length[c], []).append(c)
+    starts = {L: rows[by_length[L]].notna().any(axis=1) for L in sorted(by_length, key=int)}
     counts = pd.DataFrame(
         {f"Windows_{L}s": s for L, s in starts.items()} | {f"Undefined_{c}": starts[length[c]] & rows[c].isna() for c in columns}
     )

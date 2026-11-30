@@ -206,6 +206,8 @@ The delay is the first local minimum of the mutual information between the signa
 
 ```{r}
 delay <- get_curves(embedding, "QC_MI_tau", "Delay", scale = ms)
+# The callout "Chosen delay" gives the fixed delay as this median
+stopifnot(median(embedding$Embedding_Delay, na.rm = TRUE) == params$embedding$dimension_delay)
 ```
 
 ### Within participants
@@ -235,7 +237,7 @@ plot_between(delay, params$embedding$dimension_delay * ms) +
 ```
 
 ::: {.callout-note title="Chosen delay"}
-The delay chosen for the rest of the analysis is `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms): the median optimal delay of the pilot, first estimated in 2-s epochs, and within a sample of its median in the windows of the indices (`r sprintf("%.0f", median(embedding$Delay, na.rm = TRUE))` ms). It is labelled on the x-axes above, and marked by the dashed line of the figure between participants.
+The delay chosen for the rest of the analysis is its median across channels, recordings, conditions and references: `r params$embedding$dimension_delay` samples (`r params$embedding$dimension_delay * ms` ms). It was first set on the first 10 participants, and rule 1 of `rules.md`, written before the calibration sample was computed, kept it because the calibration sample's median is the same. It is labelled on the x-axes above, and marked by the dashed line of the figure between participants.
 :::
 
 ## Dimension

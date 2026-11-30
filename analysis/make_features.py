@@ -268,6 +268,16 @@ BIDS_CHANNEL_TYPES = {"EEG": "eeg", "EOG": "eog", "VEOG": "eog", "HEOG": "eog", 
 EEG_EXTENSIONS = [".edf", ".bdf", ".vhdr", ".set", ".fif"]
 DATA = Path(__file__).resolve().parents[1] / "data"
 
+# How to load the datasets whose files do not follow the defaults (keyed by the name of the BIDS root, i.e., the
+# OpenNeuro accession). Saved in the params.json of their outputs and epochs cache, so that the other datasets'
+# caches stay valid
+DATASETS = {
+    # PREDICT (Study 4): each file starts with a calibration (eye movements, jaw clench), and the eyes-closed rest is
+    # between two markers (rest_segment()). The sidecars give the reference as "common": it is FCz (actiCAP slim, 63
+    # channels; FC1, FC2 and Fz have the smallest amplitude), added back as in the Dortmund recordings
+    "ds005486": {"segment": "Comment/Start/End", "online_reference": "FCz"},
+}
+
 
 # =============================================================================
 # Loading
@@ -280,17 +290,17 @@ def recording_prefix(name):
     return name[: name.rindex("_eeg")]
 
 
-def find_local_recordings(bids_root, n_subjects=None, session=None):
-    """Find the recordings of a local BIDS dataset."""
+def find_local_recordings(bids_root, n_subjects=None, sessions=None):
+    """Find the recordings of a local BIDS dataset (of the given sessions only, if any)."""
     files = sorted(f for f in Path(bids_root).glob("sub-*/**/eeg/*") if is_recording(f.name))
     subjects = sorted({f.relative_to(bids_root).parts[0] for f in files})[:n_subjects]
-    files = [f for f in files if f.relative_to(bids_root).parts[0] in subjects and (session is None or session in f.parts)]
+    files = [f for f in files if f.relative_to(bids_root).parts[0] in subjects and (not sessions or set(sessions) & set(f.parts))]
     return [{"name": f.name, "path": f} for f in files]
 
 
-def find_remote_recordings(dataset, n_subjects=None, session=None):
+def find_remote_recordings(dataset, n_subjects=None, sessions=None):
     """Find the recordings of an OpenNeuro dataset, with the files needed to process each one."""
-    keys, _ = list_subject_files(dataset, n_subjects, session)
+    keys, _ = list_subject_files(dataset, n_subjects, sessions)
     folders = {}
     for key, size in keys:
         folders.setdefault(key.rsplit("/", 1)[0], []).append((key, size))
@@ -311,9 +321,45 @@ def parse_entities(path):
     return entities
 
 
+def rest_segment(raw, marker):
+    """Start and end (s) of the rest in a recording that has other parts before it (DATASETS): the longest span
+    between two consecutive markers, or between the last marker and the end of the recording (when its end marker
+    is missing). In PREDICT, 436 of the 445 recordings have exactly two markers; in the others, a marker is missing
+    or repeated (e.g., a restarted rest)."""
+    onsets = np.sort(raw.annotations.onset[raw.annotations.description == marker] - raw.first_time)
+    if len(onsets) == 0:
+        raise ValueError(f"No '{marker}' marker")
+    bounds = [*onsets, raw.times[-1]]
+    return max(zip(bounds[:-1], bounds[1:]), key=lambda span: span[1] - span[0])
+
+
+def brainvision_header(path, folder):
+    """The header of a BrainVision recording, or, when it names its data or marker file otherwise than the files
+    next to it are named, a copy in `folder` that names them by their absolute path (the data folder is left as it
+    is). In PREDICT, the headers of sub-054 and sub-055 (day 0) name the files as they were before their BIDS
+    renaming (e.g., `sub-054_sub-054_date-20210505ses-00_task-rest_eeg.eeg`). MNE only reads the header when it
+    opens the recording, so the copy can be deleted once the recording is open."""
+    text = path.read_text(encoding="latin-1")  # Round-trips any byte
+    fixed = text
+    for key, suffix in (("DataFile", ".eeg"), ("MarkerFile", ".vmrk")):
+        named = re.search(rf"^{key}=([^\r\n]*)", text, re.M)
+        if named and not (path.parent / named.group(1).strip()).exists() and path.with_suffix(suffix).exists():
+            fixed = fixed.replace(named.group(0), f"{key}={path.with_suffix(suffix).resolve().as_posix()}")
+    if fixed == text:
+        return path
+    copy = Path(folder) / path.name
+    copy.write_text(fixed, encoding="latin-1")
+    return copy
+
+
 def load_raw(path, bids_root, task):
-    """Load a recording, keep EEG channels, and add back the reference channel if needed."""
+    """Load a recording, keep EEG channels, and add back the reference channel if needed.
+
+    For a dataset with a rest segment (DATASETS), only the part that preprocess() keeps is read: some recordings
+    are at 25 kHz (~4 GB in double precision, for the whole file).
+    """
     prefix = path.name[: path.name.rindex("_eeg")]
+    dataset = DATASETS.get(Path(bids_root).name, {})
 
     # Metadata (with BIDS inheritance from a top-level task sidecar)
     meta = {}
@@ -321,7 +367,9 @@ def load_raw(path, bids_root, task):
         if f.exists():
             meta.update(json.loads(f.read_text(encoding="utf-8")))
 
-    raw = mne.io.read_raw(path, preload=True, verbose=False)
+    with tempfile.TemporaryDirectory() as folder:
+        header = brainvision_header(path, folder) if path.suffix == ".vhdr" else path
+        raw = mne.io.read_raw(header, preload="segment" not in dataset, verbose=False)
     channels_file = path.with_name(f"{prefix}_channels.tsv")
     if channels_file.exists():
         types = pd.read_csv(channels_file, sep="\t").set_index("name")["type"].str.upper()
@@ -334,8 +382,15 @@ def load_raw(path, bids_root, task):
     positions = {ch.lower(): ch for ch in montage.ch_names}
     raw.drop_channels([ch for ch in raw.ch_names if ch.lower() not in positions])
 
+    if "segment" in dataset:
+        start, end = rest_segment(raw, dataset["segment"])
+        needed = 2 * PARAMS["crop_edges"] + PARAMS["max_duration"]
+        if end - start < needed:  # e.g., a single marker that ends the rest (its start marker missing)
+            raise ValueError(f"The rest lasts {end - start:.1f} s, less than {needed:.0f} s")
+        raw.crop(start, start + needed).load_data(verbose=False)
+
     # Add back the online reference channel (flat) so that it is recovered by re-referencing
-    reference = positions.get(str(meta.get("EEGReference", "")).strip().lower())
+    reference = positions.get(str(dataset.get("online_reference", meta.get("EEGReference", ""))).strip().lower())
     if reference is not None and reference.lower() not in [ch.lower() for ch in raw.ch_names]:
         mne.add_reference_channels(raw, reference, copy=False)
     raw.set_montage(montage, match_case=False, verbose=False)
@@ -1477,7 +1532,7 @@ def main():
     parser.add_argument("--dataset", default="ds005385", help="OpenNeuro dataset (streamed one recording at a time).")
     parser.add_argument("--bids", type=Path, default=None, help="Process a local copy of the dataset (BIDS root) instead.")
     parser.add_argument("--n-subjects", type=int, default=None, help="Only process the first N subjects (alphabetical order).")
-    parser.add_argument("--session", default=None, help="Only process this session (e.g., 'ses-1').")
+    parser.add_argument("--session", nargs="+", default=None, help="Only process these sessions (e.g., 'ses-1', or 'ses-00 ses-02').")
     parser.add_argument("--out", type=Path, default=None, help="Output directory (default: data/features/<dataset>).")
     parser.add_argument(
         "--features",
@@ -1512,13 +1567,14 @@ def main():
     if args.preprocess_only and not args.epochs_cache:
         parser.error("--preprocess-only needs --epochs-cache")
 
-    out = args.out or DATA / "features" / (args.bids.name if args.bids else args.dataset)
+    name = args.bids.name if args.bids else args.dataset
+    out = args.out or DATA / "features" / name
     cache_dir = out / "recordings"
 
     # Cached results are only valid for the parameters they were computed with (adding a
     # feature function does not invalidate the others). Written only when it changes, since the
     # tasks of an array job start together
-    params = json.loads(json.dumps({**PARAMS, "bands": BANDS}))
+    params = json.loads(json.dumps({**PARAMS, "bands": BANDS, **({"dataset": DATASETS[name]} if name in DATASETS else {})}))
     params_file = out / "params.json"
     cached = read_json(params_file)
     if args.overwrite:
@@ -1531,7 +1587,7 @@ def main():
 
     # The cached epochs are only valid for the preprocessing parameters they were computed with
     if args.epochs_cache:
-        preprocessing = {key: params[key] for key in PREPROCESSING}
+        preprocessing = {key: params[key] for key in [*PREPROCESSING, "dataset"] if key in params}
         epochs_params = args.epochs_cache / "params.json"
         cached = read_json(epochs_params)
         if cached is not None and cached != preprocessing:

@@ -60,12 +60,13 @@ def download_metadata(dataset, out_dir):
 
 
 def list_subject_files(dataset, n_subjects=None, session=None):
-    """List the files (keys with sizes) of the first N subjects, optionally of one session only."""
+    """List the files (keys with sizes) of the first N subjects, optionally of some sessions only (one, or a list)."""
     keys, _ = list_bucket(f"{dataset}/sub-")
     subjects = sorted({key.split("/")[1] for key, _ in keys})[:n_subjects]
     keys = [(k, s) for k, s in keys if k.split("/")[1] in subjects]
     if session:
-        keys = [(k, s) for k, s in keys if f"/{session}/" in k or k.endswith("_sessions.tsv")]
+        sessions = [session] if isinstance(session, str) else session
+        keys = [(k, s) for k, s in keys if any(f"/{x}/" in k for x in sessions) or k.endswith("_sessions.tsv")]
     return keys, subjects
 
 
