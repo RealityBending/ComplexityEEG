@@ -550,7 +550,7 @@ The paper's Study 2 has one figure (since 2026-11-30, replacing three: the [regi
 
 ```{r}
 #| label: fig-location
-#| fig-cap: "Agreement of the complexity indices across the scalp, by reference (eyes closed; the figure of the paper). (a) Each channel's rank correlation across participants with the mean of the posterior channels (outlined), for three exemplar indices. (b) The frontal and posterior means of each index: their correlation, disattenuated by their test–retest reliabilities (rule 7; values beyond the axis drawn at its limits). (c) The mastoid against the CSD values of the same recordings, and the CSD values before against after the battery (rule 6; hollow: the indices that the mastoids measure less well). (d) The correlations between the channels (from front to back) with the CSD, every index by tier, from the most to the least uniform."
+#| fig-cap: "Agreement of the complexity indices across the scalp, by reference (eyes closed; the figure of the paper). (A) Each channel's rank correlation across participants with the mean of the posterior channels (outlined), for three exemplar indices. (B) The frontal and posterior means of each index: their correlation, disattenuated by their test–retest reliabilities (rule 7; dashed: its threshold, 0.50; values beyond the axis drawn at its limits, with their value in brackets when named). (C) The correlations between the channels (from front to back) with the CSD, every index by tier, from the most to the least uniform."
 #| fig-width: 7.2
 #| fig-height: 8.4
 
@@ -566,5 +566,5 @@ correlations <- tier_long |>
   channel_correlations(location_channels) # figures.R
 exemplars <- c(PFD = "uniform", CPEn = "regional", UDB = "opposite")
 seeds <- seed_correlations(filter(tier_long, Index %in% names(exemplars)), filter(by_region, Index %in% names(exemplars)))
-plot_location(seeds, rule7, rule6, criteria6, correlations, tiers, electrodes, exemplars, "EyesClosed", references)
+plot_location(seeds, rule7, correlations, tiers, electrodes, exemplars, "EyesClosed", references)
 ```

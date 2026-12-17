@@ -715,7 +715,7 @@ tier_settings <- tier_parameters(by_length_channels, sort(unique(tiers$Length)),
 
 ```{r}
 #| label: fig-parameters
-#| fig-cap: "Choice of the embedding parameters and their dependence on the window length (the figure of the paper). Each column is a parameter. Top: the curves it is chosen from, in the 8-s windows (the medium tier), with the CSD (the other references give similar curves): the curve of each recording (mean of its channels; grey lines), their median (pink line), and above, the distribution of the optimal values of the channels. The false-neighbour curves are shifted so that the minimum of each is at 0. Bottom: the optimal values of the channels by window length, with all references, pooled across recordings (half-violins; histograms for the dimension), with their medians (points) and 50% and 90% intervals (lines); the tolerance is that of the chosen dimension. Shaded: the lengths of the three tiers, with the dimension and the tolerance chosen there (black lines; the long tier takes m = 5, so its tolerance is that of m = 5). Dashed lines: the values fixed for all signals (bottom: the delay only). Dotted line: the usual tolerance of 0.2 SD. The delays and the mutual information are on a log scale."
+#| fig-cap: "Choice of the embedding parameters and their dependence on the window length (the figure of the paper). Each column is a parameter. Top: the curves it is chosen from, in the 8-s windows (the medium tier), with the CSD (the other references give similar curves): the curve of each recording (mean of its channels; grey lines), their median (pink line), and above, the distribution of the optimal values of the channels. The false-neighbour curves are shifted so that the minimum of each is at 0. Bottom: the optimal values of the channels by window length, with all references, pooled across recordings (half-violins; histograms for the dimension), with their medians (points) and 50% and 90% intervals (lines); the tolerance is that of the chosen dimension. Shaded: the lengths of the three tiers, with the dimension chosen there (black lines). Dashed lines: the values fixed for all signals (bottom: the delay only). Dotted line: the usual tolerance of 0.2 SD. The delays and the mutual information are on a log scale."
 #| fig-width: 7
 #| fig-height: 8.5
 
@@ -1063,7 +1063,7 @@ tiers |>
 # The caption of the next figure (set here: chunk options are evaluated before their chunk)
 tiers_caption <- paste0(
   "Effect of the window length on the complexity indices, and their tiers (the figure of the paper). Left: the window length of each tier, ",
-  "with its dimension (m) and tolerance (r, used by sample, approximate and Kolmogorov entropy). In bold: the indices that take the dimension. ",
+  "with its dimension (m) and tolerance (r, used by sample, approximate and Kolmogorov entropy). ",
   "Convergence: the lower bound of the 95% bootstrap interval of the rank correlation across participants with the values in ", longest,
   "-s windows (Spearman's ρ, averaged across conditions and recordings), for the reference with the lowest (m = ", m_index,
   "; an index has converged from the length at which it is above 0.90 at all longer lengths). Reliability: split-half (Spearman–Brown corrected) ",
@@ -1109,8 +1109,7 @@ plot_tiers(
     filter(reference == "CSD", length %in% c(shortest, longest)) |>
     summarise(value = median(value, na.rm = TRUE), .by = c(Index, length)) |>
     summarise(change = (value[length == longest] - value[length == shortest]) / abs(value[length == shortest]), .by = Index) |>
-    mutate(change = if_else(Index %in% matched, NA, change)),
-  embedded = tier_columns$Index[tier_columns$embedded]
+    mutate(change = if_else(Index %in% matched, NA, change))
 )
 ```
 
