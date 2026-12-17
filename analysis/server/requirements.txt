@@ -2,7 +2,9 @@
 # development machine on 2026-11-01. NeuroKit2 comes from GitHub (dev branch, pinned commit
 # with the fixes of the FNN criterion and of the audited indices, including the entropies added
 # on 2026-11-03, f404869, RQA's distance argument and the MFDFA fixes, faa81cf, and the audit of the remaining
-# complexity functions, a8fa749, which leave the other indices unchanged), since its PyPI release requires pandas < 3.
+# complexity functions, a8fa749, which leave the other indices unchanged, and the normalizations of Lempel-Ziv
+# complexity, ae7adfc, for fLZc, which leaves all the other indices of the study unchanged: identical values in 108
+# EEG windows), since its PyPI release requires pandas < 3.
 mne==1.12.1
 autoreject==0.5.1
 fooof==1.1.1
@@ -11,4 +13,5 @@ scipy==1.18.0
 pandas==3.0.3
 scikit-learn==1.6.1
 joblib==1.4.2
-neurokit2 @ git+https://github.com/neuropsychology/NeuroKit.git@a8fa749cebf019a75896244edd1d70e4aebf8695
+pycatch22==1.0.2
+neurokit2 @ git+https://github.com/neuropsychology/NeuroKit.git@ae7adfcc4549924c9bf36de5241542d3ef1d539f

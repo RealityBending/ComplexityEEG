@@ -14,12 +14,12 @@ execute:
 
 ## Workflow
 
-The features are computed by [`make_features.py`](make_features.py) and analysed in three reports: the parameters of the complexity indices (this one), their [differences between scalp locations](2_location.html), and the [structure of the indices](3_structure.html). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
+The features are computed by [`make_features.py`](make_features.py) and analysed in four reports: the parameters of the complexity indices (this one), their [differences between scalp locations](2_location.html), the [structure of the indices](3_structure.html), and the [replication](4_replication.html) of these findings on an independent dataset. The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
 
 ```{dot}
 //| file: workflow.dot
 //| label: fig-workflow
-//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Dashed boxes are planned steps. Hover over a step for details, and click an analysis step to go to its section."
+//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Hover over a step for details, and click an analysis step to go to its section."
 ```
 
 ## Setup
@@ -52,6 +52,12 @@ params_fuzzy <- jsonlite::read_json(paste0(fuzzy_dir, "params.json"))$fuzzy
 # of the other features (AGENTS.md, Reproducibility across machines)
 qc_fuzzy <- read.csv(paste0(fuzzy_dir, "qc.csv")) |>
   inner_join(qc, by = c("participant_id", "session", "task", "acquisition"), suffix = c("", "_main"))
+
+# The Lempel-Ziv complexities of consciousness science, Barnett's fLZc and Schartner's LZs (complexity_lz()),
+# computed in a run of their own (ds005385_lz_lengths) from the clean epochs cached on the cluster (those of the
+# tier features), on the same recordings and windows, in the 19 channels of the analysis by length
+lz_dir <- "../data/features/ds005385_lz_lengths/"
+df <- left_join(df, select(read.csv(paste0(lz_dir, "features.csv")), participant_id, session, task, acquisition, reference, channel, starts_with("Length_")), by = c("participant_id", "session", "task", "acquisition", "reference", "channel"))
 
 # Age and sex of the calibration sample and of the other participants (Study 3), compared as rules.md requires
 participants <- read.delim("../data/ds005385/participants.tsv") |>
@@ -686,15 +692,34 @@ The dimension, however, depends on the length at both ends. The plateau starts a
 
 The optimal tolerance decreases with the length: with *m* = `r m_chosen`, from `r sprintf("%.2f", tol(m_chosen, shortest))` SD in `r shortest`-s windows to `r sprintf("%.2f", tol(m_chosen, longest))` SD in `r longest`-s windows (medians of the channels), in all conditions and references. It also increases with the dimension: with *m* = `r m_other` (not shown), it is `r sprintf("%.2f", tol(m_other, shortest))` SD in `r shortest`-s windows and `r sprintf("%.2f", tol(m_other, longest))` SD in `r longest`-s windows. NeuroKit2's heuristic follows the same trends, but is `r sprintf("%.2f", min(tol_length$r - tol_length$heuristic))`–`r sprintf("%.2f", max(tol_length$r - tol_length$heuristic))` SD lower for these signals, most in short windows. The tolerance must therefore match the window length and the dimension. The tolerances of the [indices by length](#length-indices) (`r paste(sprintf("%.2f", unlist(params$by_length$tolerances[[as.character(m_chosen)]])), collapse = ", ")` SD with *m* = `r m_chosen`) are those of the first 10 participants at 2–8 s, and, at 1, 12 and 16 s, extrapolated from the medians of the first 60 at 2–10 s (linear in the log of the length). With *m* = `r m_chosen`, they are `r sprintf("%.2f", min(tol_gap[[as.character(m_chosen)]]))`–`r sprintf("%.2f", max(tol_gap[[as.character(m_chosen)]]))` SD below the estimates here, within the flat top of approximate entropy (up to `r sprintf("%.2f", max(tol_gap[[as.character(m_other)]]))` SD with *m* = `r m_other`, which the indices no longer use).
 
-The figure of the paper sums up the choice of the three parameters: the curves they are chosen from in the 8-s windows (as in the figures between participants above, with the CSD only), and their optimal values by window length.
+The figure of the paper sums up the choice of the three parameters: the curves they are chosen from in the 8-s windows (as in the figures between participants above, with the CSD only), and their optimal values by window length, with the lengths of the [tiers](#tiers) and the parameters chosen there.
+
+```{r}
+# The rules of the tiers (rules.md, tiers.R) on the indices of the study, with the dimension of the analysis by
+# length (m = 4), in the channels of the 10-20 system: the convergence of each index against the longest windows
+# (the lower bound of the bootstrap interval, worst reference), its tier, and the parameters of each tier. Computed
+# here for the figure of the paper, and used in Window length > Indices and Tiers
+n_boot <- 2000
+m_index <- params$by_length$index_dimensions[[1]]
+tier_names <- c(short = "Short", medium = "Medium", long = "Long")
+types <- c("Entropy", "Information", "Fractal", "Complexity") # Families of the columns <Type>_<index>
+by_length_channels <- filter(embedding, channel %in% unlist(params$by_length$channels))
+new_indices <- c(FuzzyEn = "Entropy", RCMSEn = "Entropy", fLZc = "Complexity", LZs = "Complexity") # Computed in runs of their own, not in the tiers of this run's params.json (with their family)
+tier_columns <- length_columns(names(embedding), c(unlist(map(params$tier_indices, "indices")), names(new_indices)), m_index, lengths)
+tier_values <- length_values(by_length_channels, tier_columns)
+tier_convergence <- convergence_rule(tier_values, reference_length = longest, n_boot = n_boot)
+tiers <- tier_rule(tier_convergence, long_length = params$tiers$long_length)
+tier_settings <- tier_parameters(by_length_channels, sort(unique(tiers$Length)), delay = params$embedding$dimension_delay) |>
+  left_join(distinct(tiers, Tier, Length), by = "Length")
+```
 
 ```{r}
 #| label: fig-parameters
-#| fig-cap: "Choice of the embedding parameters and their dependence on the window length (the figure of the paper). Each column is a parameter. Top: the curves it is chosen from, in the 8-s windows (the medium tier), with the CSD (the other references give similar curves): the curve of each recording (mean of its channels; grey lines), their median (pink line), and above, the distribution of the optimal values of the channels. The false-neighbour curves are shifted so that the minimum of each is at 0. Bottom: the optimal values of the channels by window length, with all references, pooled across recordings (half-violins; histograms for the dimension), with their medians (points) and 50% and 90% intervals (lines); the tolerance is that of the chosen dimension. Dashed lines: the values fixed for all signals (bottom: the delay only). Dotted line: the usual tolerance of 0.2 SD. The delays and the mutual information are on a log scale."
+#| fig-cap: "Choice of the embedding parameters and their dependence on the window length (the figure of the paper). Each column is a parameter. Top: the curves it is chosen from, in the 8-s windows (the medium tier), with the CSD (the other references give similar curves): the curve of each recording (mean of its channels; grey lines), their median (pink line), and above, the distribution of the optimal values of the channels. The false-neighbour curves are shifted so that the minimum of each is at 0. Bottom: the optimal values of the channels by window length, with all references, pooled across recordings (half-violins; histograms for the dimension), with their medians (points) and 50% and 90% intervals (lines); the tolerance is that of the chosen dimension. Shaded: the lengths of the three tiers, with the dimension and the tolerance chosen there (black lines; the long tier takes m = 5, so its tolerance is that of m = 5). Dashed lines: the values fixed for all signals (bottom: the delay only). Dotted line: the usual tolerance of 0.2 SD. The delays and the mutual information are on a log scale."
 #| fig-width: 7
 #| fig-height: 8.5
 
-plot_parameters(embedding)
+plot_parameters(embedding, tiers = tier_settings)
 ```
 
 ### Indices {#length-indices}
@@ -709,7 +734,7 @@ The indices are the univariate indices of NeuroKit2 whose code was audited, but 
 - Fisher information (FI), the correlation dimension (CD), and the largest Lyapunov exponent (LLE, with Rosenstein's method, since NeuroKit2's default finds no linear part in the divergence of most EEG windows).
 - Recurrence quantification analysis (RQAE), at a recurrence rate of 1%, with the Euclidean distance: the determinism, the mean length of the diagonal lines (L) and the divergence (the inverse of the longest), the laminarity, the trapping time and the longest vertical line (VMax), the mean recurrence time (W) and its entropy (WEn), and the slope of the recurrence rate of the diagonals (DiagRec).
 
-Phase (PhasEn) and grid (GridEn) entropy use the delay only. The others use neither: differential entropy (DiffEn, of the distribution of the values, with the same estimator at all lengths), entropy power (PowEn), cumulative residual (CREn), spectral (SpEn) and attention (AttEn) entropy, the entropy rate (RatEn), entropy of entropy (EnofEn), multiscale entropy (with its own scales 1–`r params$complexity$mse_scales`, *m* = `r params$complexity$mse_dimension` and `r params$complexity$mse_tolerance` SD at all lengths: of the window, MSEn, or rescaled to each coarse-grained series, MSEnR, so that its coarse scales do not track the power of the slow frequencies; and, with the settings of MSEn, its refined composite version, RCMSEn, which pools the matches of the coarse-grained series that start at each sample of a scale), Fisher–Shannon information (FSI), Higuchi's (HFD, *k*~max~ = `r params$complexity$higuchi_kmax`), Katz's (KFD) and Petrosian's (PFD) fractal dimensions, the exponent of the detrended fluctuation analysis (DFA, with scales of `r paste(unlist(params$complexity$dfa_scales) * ms, collapse = "–")` ms, which all lengths allow) and, with the same scales, the width, peak, mean, asymmetry, fluctuation and increment of the singularity spectrum of multifractal DFA (MFDFA), Lempel-Ziv complexity (LZC), and Hjorth's complexity.
+Phase (PhasEn) and grid (GridEn) entropy use the delay only. The others use neither: differential entropy (DiffEn, of the distribution of the values, with the same estimator at all lengths), entropy power (PowEn), cumulative residual (CREn), spectral (SpEn) and attention (AttEn) entropy, the entropy rate (RatEn), entropy of entropy (EnofEn), multiscale entropy (with its own scales 1–`r params$complexity$mse_scales`, *m* = `r params$complexity$mse_dimension` and `r params$complexity$mse_tolerance` SD at all lengths: of the window, MSEn, or rescaled to each coarse-grained series, MSEnR, so that its coarse scales do not track the power of the slow frequencies; and, with the settings of MSEn, its refined composite version, RCMSEn, which pools the matches of the coarse-grained series that start at each sample of a scale), Fisher–Shannon information (FSI), Higuchi's (HFD, *k*~max~ = `r params$complexity$higuchi_kmax`), Katz's (KFD) and Petrosian's (PFD) fractal dimensions, the exponent of the detrended fluctuation analysis (DFA, with scales of `r paste(unlist(params$complexity$dfa_scales) * ms, collapse = "–")` ms, which all lengths allow) and, with the same scales, the width, peak, mean, asymmetry, fluctuation and increment of the singularity spectrum of multifractal DFA (MFDFA), Lempel-Ziv complexity (LZC, of the signal binarized at its mean, normalized by *n* / log~2~(*n*)) and its two versions of consciousness science: Barnett's fLZc (binarized at the median, and normalized by random sequences of the same length) and Schartner's LZs (of the amplitude envelope, binarized at its mean, and normalized by shuffled copies), and Hjorth's complexity.
 
 ```{r}
 longest <- max(lengths)
@@ -722,7 +747,7 @@ index_order <- c(
   "KLEn", "DistrEn", "AngEn", "FI", "CD", "LLE", "CJS", "MIG", "PLZC", paste0("RQAE_", rqa_outputs),
   "PhasEn", "GridEn", "DiffEn", "PowEn", "CREn", "FSI", "SpEn", "WE", "AttEn", "RatEn", "CCE",
   "EnofEn", "MSEn", "MSEnR", "RCMSEn", "MSWPEn", "HFD", "KFD", "PFD", "SFD", "NLD", "SDA", "PSDFD", "LL", "DFA", "Hurst",
-  paste0("MFDFA_", c("Width", "Peak", "Mean", "Max", "Asymmetry", "Fluctuation", "Increment")), "LZC", "Hjorth", "RR", "DT", "Trev"
+  paste0("MFDFA_", c("Width", "Peak", "Mean", "Max", "Asymmetry", "Fluctuation", "Increment")), "LZC", "fLZc", "LZs", "Hjorth", "RR", "DT", "Trev"
 )
 
 # "SampEn_m5" -> "SampEn (m = 5)", in the order above
@@ -756,6 +781,12 @@ windows_summary <- data.table::fread("../data/features/ds005385/features_windows
       as_tibble() |>
       select(-starts_with("Windows_")) |>
       rename_with(fuzzy_index),
+    by = c("participant_id", "session", "task", "acquisition", "reference", "half")
+  ) |>
+  left_join( # fLZc and LZs: the same windows
+    data.table::fread(paste0(lz_dir, "features_windows.csv.gz")) |>
+      as_tibble() |>
+      select(-starts_with("Windows_")),
     by = c("participant_id", "session", "task", "acquisition", "reference", "half")
   )
 counts <- summarise(windows_summary, across(c(starts_with("Undefined_"), starts_with("Windows_")), sum))
@@ -878,20 +909,8 @@ bind_rows(split_half, test_retest) |>
 ```{r}
 # The numbers of the text below, with m = 4: the change of the level (average reference), the convergence
 # against the longest windows by the rule of the tiers (rules.md, tiers.R: the lower bound of the bootstrap
-# interval, worst reference; computed here and reused in Tiers), the point estimates averaged across
-# references for the values given, and the reliability (range across references)
-n_boot <- 2000
-m_index <- params$by_length$index_dimensions[[1]]
-tier_names <- c(short = "Short", medium = "Medium", long = "Long")
-types <- c("Entropy", "Information", "Fractal", "Complexity") # Families of the columns <Type>_<index>
-by_length_channels <- filter(embedding, channel %in% unlist(params$by_length$channels))
-new_indices <- c(FuzzyEn = "Entropy", RCMSEn = "Entropy") # Added on 2026-11-25, not in the tiers of this run's params.json (with their family)
-tier_columns <- length_columns(names(embedding), c(unlist(map(params$tier_indices, "indices")), names(new_indices)), m_index, lengths)
-tier_values <- length_values(by_length_channels, tier_columns)
-tier_convergence <- convergence_rule(tier_values, reference_length = longest, n_boot = n_boot)
-tiers <- tier_rule(tier_convergence, long_length = params$tiers$long_length)
-tier_settings <- tier_parameters(by_length_channels, sort(unique(tiers$Length)), delay = params$embedding$dimension_delay) |>
-  left_join(distinct(tiers, Tier, Length), by = "Length")
+# interval, worst reference; computed with the figure of the paper and reused in Tiers), the point estimates
+# averaged across references for the values given, and the reliability (range across references)
 converged_at <- \(L) sort(tiers$Index[tiers$converged == L]) # The indices whose convergence length is L (Inf: none)
 n_conv <- \(L) length(converged_at(L))
 n_by <- \(L) sum(tiers$converged <= L) # Converged by L
@@ -980,8 +999,8 @@ Rather than one window length for all indices, each index is computed at the len
 
 ```{r}
 # The rules (rules.md, tiers.R) on the indices of the study, with the dimension of the analysis by length
-# (m = 4), in the channels of the 10-20 system: tier_convergence, tiers and tier_settings are computed in
-# Window length > Indices, whose text uses them
+# (m = 4), in the channels of the 10-20 system: tier_convergence, tiers and tier_settings are computed with
+# the figure of the paper (Window length > Parameters), and used in the text of Window length > Indices
 
 # The tiers with which the features of this run were computed (tier_short(), tier_medium() and tier_long() of
 # make_features.py, set on 2026-11-05 on the first 60 participants with rho >= 0.95; PARAMS has had the
@@ -1040,41 +1059,59 @@ tiers |>
     `Delay (ms)` = Delay, `*m*` = m, `Tolerance (SD)` = Tolerance, N, `Indices (by family)`
   ) |>
   knitr::kable(escape = FALSE, align = "llrrrrrrl")
+
+# The caption of the next figure (set here: chunk options are evaluated before their chunk)
+tiers_caption <- paste0(
+  "Effect of the window length on the complexity indices, and their tiers (the figure of the paper). Left: the window length of each tier, ",
+  "with its dimension (m) and tolerance (r, used by sample, approximate and Kolmogorov entropy). In bold: the indices that take the dimension. ",
+  "Convergence: the lower bound of the 95% bootstrap interval of the rank correlation across participants with the values in ", longest,
+  "-s windows (Spearman's ρ, averaged across conditions and recordings), for the reference with the lowest (m = ", m_index,
+  "; an index has converged from the length at which it is above 0.90 at all longer lengths). Reliability: split-half (Spearman–Brown corrected) ",
+  "and test–retest rank correlations at the length of the tier, averaged across conditions, recordings and references. Change: change of the ",
+  "median value from the shortest to the longest windows (CSD), relative to the value in the shortest (colours capped at ±100%); not given for ",
+  "sample, approximate, Kolmogorov and fuzzy entropy, whose tolerance (or width) is matched to the length."
+)
 ```
 
 *Converged from*: the convergence lengths of the indices of the tier. *Windows per recording*: median [range] across recordings. *Delay*: the delay of the tier, and in brackets the median of the channels. *m*: the most frequent start of the plateau, the proportion of the channels whose plateau starts there, and the most frequent start with thresholds of 2% and 10% (instead of 5%). *Tolerance*: the median optimal tolerance for that *m* and length, which only sample, approximate and Kolmogorov entropy use; the other indices that need one have their own (e.g., the width of fuzzy entropy, see [below](#fuzzy-tier), or a tolerance on a normalized distance, see [Indices](#length-indices)) or a recurrence rate. In bold: the indices that take a dimension.
 
-The convergence of each index, by tier: the lower bound of its bootstrap interval, by length. The outlined cells are the length of the tier (the long tier is computed at the reference length itself).
+The figure of the paper (which replaced its two tables of the window length and the tiers on 2026-11-30): each index, by tier, with its convergence by length (the lower bound of its bootstrap interval; outlined, the length of the tier, and the long tier is computed at the reference length itself), its reliability at the length of its tier, and the change of its value from the shortest to the longest windows (with the CSD, as in the paper; the [Level](#level) above uses the average reference).
 
 ```{r}
 #| label: fig-tiers
-#| fig-cap: !expr paste0("Convergence of the complexity indices with the values in ", max(unlist(params$by_length$lengths)), "-s windows, by tier (lower bound of the 95% bootstrap interval of Spearman's ρ, the worst reference, m = ", params$by_length$index_dimensions[[1]], "; an index has converged above 0.90)")
+#| fig-cap: !expr tiers_caption
 #| fig-width: 7
-#| fig-height: !expr 0.13 * nrow(tiers) + 1.5
+#| fig-height: 7.6
 
-# Within each tier, from the fastest to the slowest to converge (top to bottom)
-index_levels <- tier_convergence |>
-  summarise(mean_r = mean(lower, na.rm = TRUE), .by = Index) |>
-  inner_join(tiers, by = "Index") |>
-  arrange(Tier, converged, desc(mean_r)) |>
-  pull(Index)
-
-tier_convergence |>
-  inner_join(select(tiers, Index, Tier, Length, converged), by = "Index") |>
-  mutate(
-    Index = factor(Index, levels = rev(index_levels)),
-    Bin = cut(lower, c(-Inf, 0.8, 0.85, 0.9, Inf), labels = c("≤ 0.80", "0.80–0.85", "0.85–0.90", "> 0.90")),
-    Outline = length == Length,
-    Length_label = factor(length, levels = lengths)
-  ) |>
-  ggplot(aes(x = Length_label, y = Index, fill = Bin)) +
-  geom_tile(color = "white", linewidth = 0.3) +
-  geom_tile(data = \(d) filter(d, Outline), fill = NA, color = "black", linewidth = 0.6) +
-  facet_grid(Tier ~ ., scales = "free_y", space = "free_y") +
-  scale_fill_manual(values = c("≤ 0.80" = "#F0F0F0", "0.80–0.85" = "#BDD7E7", "0.85–0.90" = "#6BAED6", "> 0.90" = "#08519C"), na.value = "white", drop = FALSE) +
-  labs(x = "Window length (s)", y = NULL, fill = "Lower bound of ρ") +
-  theme_modern() +
-  theme(axis.text.y = element_text(size = 6), panel.grid = element_blank(), legend.position = "bottom")
+# From the values of the rule (tier_values, tier_columns), which have all the indices of the tiers (`windows` above
+# has one output per function), as in the paper: the reliability at the length of each tier, averaged across
+# conditions, recordings and references, and the change of the median value with the CSD
+matched <- c("SampEn", "ApEn", "K2En", "FuzzyEn") # Tolerance (or width) matched to the length: change not interpreted
+at_tier <- \(data) inner_join(data, select(tiers, Index, length = Length), by = c("Index", "length"))
+tier_split <- windows_summary |>
+  select(participant_id, task, acquisition, reference, half, any_of(tier_columns$column)) |>
+  pivot_longer(any_of(tier_columns$column), names_to = "column") |>
+  inner_join(select(tier_columns, column, Index, length), by = "column") |>
+  at_tier() |>
+  pivot_wider(id_cols = c(participant_id, task, acquisition, reference, Index, length), names_from = half, values_from = value) |>
+  summarise(r = cor(first, second, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, acquisition, reference, Index, length)) |>
+  mutate(r = 2 * r / (1 + r)) |> # Spearman–Brown
+  summarise(r = mean(r, na.rm = TRUE), .by = c(Index, length))
+tier_retest <- tier_values |>
+  at_tier() |>
+  pivot_wider(names_from = acquisition, values_from = value) |>
+  summarise(r = cor(pre, post, method = "spearman", use = "pairwise.complete.obs"), .by = c(task, reference, Index, length)) |>
+  summarise(r = mean(r, na.rm = TRUE), .by = c(Index, length))
+plot_tiers(
+  tier_convergence, tiers, tier_settings,
+  reliability = bind_rows(`Split-half` = tier_split, `Test–retest` = tier_retest, .id = "Type"),
+  change = tier_values |>
+    filter(reference == "CSD", length %in% c(shortest, longest)) |>
+    summarise(value = median(value, na.rm = TRUE), .by = c(Index, length)) |>
+    summarise(change = (value[length == longest] - value[length == shortest]) / abs(value[length == shortest]), .by = Index) |>
+    mutate(change = if_else(Index %in% matched, NA, change)),
+  embedded = tier_columns$Index[tier_columns$embedded]
+)
 ```
 
 ```{r}

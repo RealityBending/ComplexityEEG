@@ -14,12 +14,12 @@ execute:
 
 ## Workflow
 
-The features are computed by [`make_features.py`](make_features.py) and analysed in three reports: the [parameters of the complexity indices](1_parameters.html), their differences between scalp locations (this one), and the [structure of the indices](3_structure.html). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
+The features are computed by [`make_features.py`](make_features.py) and analysed in four reports: the [parameters of the complexity indices](1_parameters.html), their differences between scalp locations (this one), the [structure of the indices](3_structure.html), and the [replication](4_replication.html) of these findings on an independent dataset. The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
 
 ```{dot}
 //| file: workflow.dot
 //| label: fig-workflow
-//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Dashed boxes are planned steps. Hover over a step for details, and click an analysis step to go to its section."
+//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Hover over a step for details, and click an analysis step to go to its section."
 ```
 
 This report asks whether the differences between participants in each complexity index are the same at all scalp locations. The [structure of the indices](3_structure.html) averages each index across channels, which assumes that a participant with a high value at one channel has a high value at the others. If the correlations between channels are uniform, the whole-scalp average summarizes the index well. If they form blocks (e.g., frontal vs. posterior channels), the index measures different things at different locations, and regional indices would be needed. It also asks whether the linked mastoids, the reference that low-density montages are left with, are good enough: whether they order the participants as the CSD does, as reliably, and without following the signal quality more. Both questions are decided by rules written before these analyses were run ([`rules.md`](rules.md), rules 6 and 7; the threshold of rule 7 was changed after it was applied, as reported there): [whole-scalp or regional values](#regions), then [the references](#references). This is Study 2 of the paper, on the calibration sample (the participants the [parameters](1_parameters.html) are chosen on).
@@ -37,9 +37,14 @@ For the correlations between channels, the complexity indices are those of the [
 
 ```{r}
 features_csv <- "../data/features/ds005385/features.csv"
-# The parameters of the tier features (2026-11-25), which are those of the main run but for the tiers (the
-# tiers of the rules, with fuzzy entropy's width at the medium tier)
-params <- jsonlite::read_json("../data/features/ds005385_tiers/params.json")
+# The parameters of the tier features, which are those of the main run but for the tiers (the tiers of the
+# rules, with fuzzy entropy's width at the medium tier), from the run of fLZc and LZs at their tiers, whose
+# tiers have all the indices of the study (ds005385_tiers has the same, but for these two)
+params <- jsonlite::read_json("../data/features/ds005385_lz_tiers/params.json")
+params_tiers <- jsonlite::read_json("../data/features/ds005385_tiers/params.json")
+lz_names <- c("fLZc", "LZs")
+stopifnot(identical(params[names(params) != "tier_indices"], params_tiers[names(params_tiers) != "tier_indices"]))
+stopifnot(identical(map(params$tier_indices, \(t) setdiff(unlist(t$indices), lz_names)), map(params_tiers$tier_indices, \(t) unlist(t$indices))))
 channels <- unlist(params$by_length$channels) # The 10-20 system, from front to back
 regions <- c(rep("Frontal", 7), rep("Central", 5), rep("Posterior", 7)) |> set_names(channels)
 references <- c(average = "Average", mastoids = "Linked mastoids", csd = "CSD")
@@ -56,6 +61,11 @@ fuzzy_header <- names(data.table::fread(fuzzy_csv, nrows = 0))
 fuzzy <- data.table::fread(fuzzy_csv, select = c(identifiers, grep("^Length_(FuzzyEn_n2|RCMSEn)_", fuzzy_header, value = TRUE))) |>
   as_tibble() |>
   rename_with(\(x) str_replace(x, "Length_FuzzyEn_n2_", "Length_FuzzyEn_"))
+# Barnett's fLZc and Schartner's LZs (complexity_lz()), computed in a run of their own on the same recordings and
+# windows, in the channels of the 10-20 system
+lz_csv <- "../data/features/ds005385_lz_lengths/features.csv"
+lz_header <- names(data.table::fread(lz_csv, nrows = 0))
+fuzzy <- left_join(fuzzy, as_tibble(data.table::fread(lz_csv, select = c(identifiers, grep("^Length_", lz_header, value = TRUE)))), by = identifiers)
 all_columns <- c(columns, setdiff(names(fuzzy), identifiers))
 ```
 
@@ -106,8 +116,13 @@ The rules of Study 2 ([`rules.md`](rules.md), rules 6 and 7) use the tier featur
 
 ```{r}
 tiers_csv <- "../data/features/ds005385_tiers/features.csv"
+# fLZc and LZs at their tiers (tier_lz()), computed for all 608 participants in a run of their own, from the same
+# clean epochs as the tier features
+lz_tiers <- data.table::fread("../data/features/ds005385_lz_tiers/features.csv", select = c(identifiers, paste0("Complexity_", lz_names))) |>
+  as_tibble()
 tier_features <- data.table::fread(tiers_csv) |>
   as_tibble() |>
+  left_join(lz_tiers, by = identifiers) |>
   select(all_of(identifiers), matches("^(Entropy|Information|Fractal|Complexity)_")) |>
   rename_with(\(x) sub("^[A-Za-z]+_", "", x), -all_of(identifiers)) # Entropy_SampEn -> SampEn
 common <- Reduce(intersect, split(tier_features$channel, tier_features$reference)) # The channels present for all references
@@ -528,3 +543,28 @@ criteria6 |>
 ::: {.callout-note title="Are the linked mastoids good enough?"}
 By rule 6, the mastoid values are interchangeable with the CSD values for `r nrow(passing("mastoids"))` of the `r n_distinct(criteria6$Index)` indices (`r and_list(passing("mastoids")$Index)`). For the others, the two references measure different things (median correlation about `r f2(median(rule6$agreement[rule6$reference == "mastoids"]))`), but the mastoid values are as reliable as the CSD values and follow the signal quality no more. The mastoids therefore remain usable with low-density montages, as a measure of the activity common to the scalp rather than of local activity, and their values should not be compared or pooled with CSD values. The `r nrow(worse)` indices that the mastoids measure less well are not recommended with them: `r and_list(worse$Index)`.
 :::
+
+## The figure of the paper {#paper-figure}
+
+The paper's Study 2 has one figure (since 2026-11-30, replacing three: the [regional medians](#within-and-between-regions), [rule 7](#regions) and [rule 6](#references) above), from the [tier features](#tier-features) in all the channels present for all references, with the eyes closed: (a) the scalp maps of three exemplar indices, by reference (each channel's correlation across participants with the posterior mean); (b) rule 7 for every index, by reference; (c) rule 6 read as in [Reading rule 6](#reading-rule-6), the agreement of the mastoid values with the CSD values of the same recordings against that of the CSD values with themselves after the battery; (d) the correlations between the channels of every index with the CSD, by tier. In (d), the channels are ordered by their front–back position alone: listed row by row (left to right in each row of electrodes), the matrices showed stripes, which were not a difference between the hemispheres (left pairs of channels and their mirror right pairs correlated alike) but the distance between the electrodes and the weaker outer channels, which recur in every row.
+
+```{r}
+#| label: fig-location
+#| fig-cap: "Agreement of the complexity indices across the scalp, by reference (eyes closed; the figure of the paper). (a) Each channel's rank correlation across participants with the mean of the posterior channels (outlined), for three exemplar indices. (b) The frontal and posterior means of each index: their correlation, disattenuated by their test–retest reliabilities (rule 7; values beyond the axis drawn at its limits). (c) The mastoid against the CSD values of the same recordings, and the CSD values before against after the battery (rule 6; hollow: the indices that the mastoids measure less well). (d) The correlations between the channels (from front to back) with the CSD, every index by tier, from the most to the least uniform."
+#| fig-width: 7.2
+#| fig-height: 8.4
+
+library(patchwork)
+electrodes <- read.csv("electrodes.csv", comment.char = "#") # MNE's standard_1005 positions (projected)
+location_channels <- electrodes |> # From front to back
+  filter(channel %in% common) |>
+  arrange(desc(y)) |>
+  pull(channel)
+correlations <- tier_long |>
+  filter(acquisition == "pre") |>
+  select(participant_id, task, reference, channel, Index, value) |>
+  channel_correlations(location_channels) # figures.R
+exemplars <- c(PFD = "uniform", CPEn = "regional", UDB = "opposite")
+seeds <- seed_correlations(filter(tier_long, Index %in% names(exemplars)), filter(by_region, Index %in% names(exemplars)))
+plot_location(seeds, rule7, rule6, criteria6, correlations, tiers, electrodes, exemplars, "EyesClosed", references)
+```

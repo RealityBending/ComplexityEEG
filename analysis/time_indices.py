@@ -1,6 +1,7 @@
 """Computation time of the complexity indices, to choose between interchangeable ones.
 
-Times the indices of complexity_by_length() and complexity_added() (the same calls, with the same settings) in the
+Times the indices of complexity_by_length(), complexity_added(), fuzzy_rcmse_indices() and lz_indices() (the same
+calls, with the same settings) in the
 windows of the chosen length and dimension (PARAMS["complexity"]), in the 10-20 channels of a few
 local recordings (average reference), one index, channel and window at a time, and saves the
 median time per window. Times depend on the machine, on what else runs on it and on NeuroKit2's
@@ -87,6 +88,8 @@ def main():
         # The indices added on 2026-11-25 (FuzzyEn with n = 2 and the width of its tier, as the tier functions compute
         # it: the length of the windows must be that of a tier)
         mf.complexity_in_windows(referenced, {length: [(m, None)]}, indices=mf.fuzzy_rcmse_indices())
+        # fLZc and LZs (the shuffled reference of LZs is cached across windows, as when the features are computed)
+        mf.complexity_in_windows(referenced, {length: []}, indices=mf.lz_indices())
         print(f"{recording['name']}: {len(times) - start} index values timed", flush=True)
 
     df = pd.DataFrame(times, columns=["index", "seconds"])

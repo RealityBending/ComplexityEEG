@@ -6,10 +6,21 @@ format:
     toc: true
     code-fold: show
     embed-resources: true
+    include-after-body: workflow_interactive.html
 execute:
   warning: false
   message: false
 ---
+
+## Workflow
+
+The features are computed by [`make_features.py`](make_features.py) and analysed in four reports: the [parameters of the complexity indices](1_parameters.html), their [differences between scalp locations](2_location.html), the [structure of the indices](3_structure.html), and the replication of these findings on an independent dataset (this one). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
+
+```{dot}
+//| file: workflow.dot
+//| label: fig-workflow
+//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Hover over a step for details, and click an analysis step to go to its section."
+```
 
 ## Aim
 
@@ -70,44 +81,61 @@ PREDICT was a study of the sensitivity to pain, at one site (Neuroscience Resear
 
 - **Recordings.** Day 0 is the main recording, the analogue of the recordings before the battery in Dortmund (`pre`). Day 2 gives the test–retest reliability, the analogue of the recordings after the battery (`post`), but 2 days apart rather than 2 h, and with a sore jaw muscle: nerve growth factor is injected into the right masseter at the end of the day-0 session.
 - **Segment.** The rest is between two markers, after a calibration (eye movements, jaw clench). Its first 184 s are read, and the preprocessing keeps 180 s, as in Dortmund, so that a recording has the same number of windows.
-- **Features.** All the features of the calibration run (the indices and their parameters by length, fuzzy entropy and RCMSEn), the tier features in all channels, and the spectral, signal-quality and embedding features.
+- **Features.** All the features of the calibration run (the indices and their parameters by length, fuzzy entropy and RCMSEn, fLZc and LZs), the tier features in all channels, and the spectral, signal-quality and embedding features.
 
 ```{r}
 #| label: data
 
 predict_dir <- "../data/features/ds005486"
 predict_csv <- file.path(predict_dir, "features.csv")
-predict_columns <- names(data.table::fread(predict_csv, nrows = 0))
-params <- jsonlite::read_json(file.path(predict_dir, "params.json"))
-# The parameters of Studies 1-3 (PARAMS), plus how to load PREDICT's files (DATASETS of make_features.py)
-stopifnot(identical(params[setdiff(names(params), "dataset")], jsonlite::read_json("../data/features/ds005385_study3/params.json")))
+# Barnett's fLZc and Schartner's LZs (complexity_lz() by length, tier_lz() at their tiers), computed in runs of
+# their own from the same clean epochs, in Dortmund and PREDICT
+lz_names <- c("fLZc", "LZs")
+lz_lengths_predict <- "../data/features/ds005486_lz_lengths"
+lz_tiers_predict <- "../data/features/ds005486_lz_tiers"
+lz_lengths_dortmund <- "../data/features/ds005385_lz_lengths"
+lz_tiers_dortmund <- "../data/features/ds005385_lz_tiers"
+# The parameters of Studies 1-3 (PARAMS, whose tiers have fLZc and LZs), plus how to load PREDICT's files
+# (DATASETS of make_features.py); the runs without fLZc and LZs have the same, but for these two in the tiers
+params <- jsonlite::read_json(file.path(lz_tiers_predict, "params.json"))
+params_dortmund <- jsonlite::read_json(file.path(lz_tiers_dortmund, "params.json"))
+params_main <- jsonlite::read_json(file.path(predict_dir, "params.json"))
+without_lz <- \(p) modify_at(p, "tier_indices", \(tiers) map(tiers, \(t) modify_at(t, "indices", \(i) as.list(setdiff(unlist(i), lz_names)))))
+stopifnot(
+  identical(params[setdiff(names(params), "dataset")], params_dortmund),
+  identical(without_lz(params), without_lz(params_main)),
+  identical(without_lz(params_dortmund), jsonlite::read_json("../data/features/ds005385_study3/params.json"))
+)
 
 # PREDICT has one condition (the eyes closed) and two recordings, named as in Dortmund: day 0 (pre) and day 2 (post)
 predict_ids <- c("participant_id", "session", "task", "reference", "channel")
 as_dortmund <- \(d) mutate(d, task = "EyesClosed", acquisition = if_else(as.integer(session) == 0, "pre", "post"), .after = task) |> select(-session)
 fuzzy_name <- \(x) str_replace(x, "^Length_FuzzyEn_n2_", "Length_FuzzyEn_") # Fuzzy entropy with n = 2 is the index
-read_predict <- function(columns) { # The columns, by their names after fuzzy_name()
-  data.table::fread(predict_csv, select = c(predict_ids, predict_columns[fuzzy_name(predict_columns) %in% columns])) |>
-    as_tibble() |>
-    as_dortmund() |>
+
+# The columns of several feature files (a main run, and runs of their own on the same recordings), joined
+read_files <- function(files, ids, columns) { # The columns, by their names after fuzzy_name()
+  map(files, \(f) {
+    available <- setdiff(names(data.table::fread(f, nrows = 0)), ids)
+    selected <- available[fuzzy_name(available) %in% columns]
+    if (f != files[1] && length(selected) == 0) return(NULL)
+    data.table::fread(f, select = c(ids, selected)) |> as_tibble()
+  }) |>
+    compact() |>
+    reduce(left_join, by = ids) |>
     rename_with(fuzzy_name)
 }
+predict_files <- c(predict_csv, file.path(c(lz_lengths_predict, lz_tiers_predict), "features.csv"))
+predict_columns <- unique(unlist(map(predict_files, \(f) names(data.table::fread(f, nrows = 0)))))
+read_predict <- \(columns) as_dortmund(read_files(predict_files, predict_ids, columns))
 
-# The calibration sample of Dortmund (Studies 1 and 2): its main run, and fuzzy entropy and RCMSEn (a run of their own)
+# The calibration sample of Dortmund (Studies 1 and 2): its main run, and fuzzy entropy and RCMSEn, and fLZc
+# and LZs (runs of their own)
 dortmund_ids <- c("participant_id", "task", "acquisition", "reference", "channel")
 dortmund_csv <- "../data/features/ds005385/features.csv"
 dortmund_columns <- names(data.table::fread(dortmund_csv, nrows = 0))
-fuzzy_csv <- "../data/features/ds005385_fuzzy/features.csv"
-fuzzy_columns <- names(data.table::fread(fuzzy_csv, nrows = 0))
-read_dortmund <- function(columns) {
-  main <- data.table::fread(dortmund_csv, select = c(dortmund_ids, intersect(columns, dortmund_columns))) |> as_tibble()
-  from_fuzzy <- fuzzy_columns[fuzzy_name(fuzzy_columns) %in% setdiff(columns, dortmund_columns)]
-  if (length(from_fuzzy) == 0) return(main)
-  fuzzy <- data.table::fread(fuzzy_csv, select = c(dortmund_ids, from_fuzzy)) |>
-    as_tibble() |>
-    rename_with(fuzzy_name)
-  left_join(main, fuzzy, by = dortmund_ids)
-}
+dortmund_files <- c(dortmund_csv, "../data/features/ds005385_fuzzy/features.csv", file.path(lz_lengths_dortmund, "features.csv"))
+fuzzy_columns <- setdiff(unique(unlist(map(dortmund_files[-1], \(f) names(data.table::fread(f, nrows = 0))))), dortmund_columns) # Those of the runs of their own
+read_dortmund <- \(columns) read_files(dortmund_files, dortmund_ids, columns)
 
 # The recordings
 qc <- read.csv(file.path(predict_dir, "qc.csv")) |>
@@ -337,10 +365,10 @@ read_halves <- function(files, by) {
   }) |>
     reduce(left_join, by = by)
 }
-halves_predict <- read_halves(file.path(predict_dir, "features_windows.csv.gz"), c("participant_id", "session", "task", "reference", "half")) |>
+halves_predict <- read_halves(file.path(c(predict_dir, lz_lengths_predict), "features_windows.csv.gz"), c("participant_id", "session", "task", "reference", "half")) |>
   as_dortmund()
 halves_dortmund <- read_halves(
-  c("../data/features/ds005385/features_windows.csv.gz", "../data/features/ds005385_fuzzy/features_windows.csv.gz"),
+  c("../data/features/ds005385/features_windows.csv.gz", "../data/features/ds005385_fuzzy/features_windows.csv.gz", file.path(lz_lengths_dortmund, "features_windows.csv.gz")),
   c("participant_id", "session", "task", "acquisition", "reference", "half")
 ) |>
   filter(task == "EyesClosed") |>
@@ -468,7 +496,10 @@ scalp_predict <- scalp_values(predict_features, tier_columns_predict, channels)
 quality_predict <- quality_values(predict_features, channels)
 rm(predict_features)
 
-tier_features <- data.table::fread(tiers_csv) |> as_tibble()
+lz_tiers <- data.table::fread(file.path(lz_tiers_dortmund, "features.csv"), select = c(dortmund_ids, paste0("Complexity_", lz_names))) |> as_tibble()
+tier_features <- data.table::fread(tiers_csv) |>
+  as_tibble() |>
+  left_join(lz_tiers, by = dortmund_ids) # fLZc and LZs (a run of their own)
 scalp_dortmund <- scalp_values(tier_features, tier_columns_of(names(tier_features)), channels_dortmund)
 rm(tier_features)
 quality_dortmund <- read_dortmund(quality_columns) |> quality_values(channels_dortmund) # The main run, as in Study 2
@@ -486,7 +517,7 @@ regional <- region_criteria(rule7_dortmund, threshold = 0.50) |>
 csd_dortmund <- filter(rule7_dortmund, reference == "csd", task == "EyesClosed")
 below_dortmund <- with(csd_dortmund, set_names(disattenuated < 0.50, Index))
 negative_dortmund <- csd_dortmund$Index[csd_dortmund$r < 0]
-stopifnot(length(regional) == 13, sum(below_dortmund, na.rm = TRUE) == 42, length(negative_dortmund) == 7) # The results of Study 2 (rules.md, rule 10)
+stopifnot(length(regional) == 13, sum(below_dortmund, na.rm = TRUE) == 43, length(negative_dortmund) == 7) # The results of Study 2 (rules.md, rule 10)
 
 # PREDICT
 rule7_predict <- region_rule(scalp_predict$by_region)
@@ -611,7 +642,7 @@ The structure of Study 3 is estimated again on PREDICT (rule 12), with its items
 
 - *Agreement:* the adjusted Rand index between PREDICT's lower-order communities and those of Study 3, and between their higher-order dimensions.
 - *Benchmark:* the same agreement for 100 random subsamples of the structure sample of PREDICT's size (drawn without replacement, seed 42), i.e., what a sample of that size from the Dortmund population gives. The structure replicates when PREDICT's agreement is not below the 2.5% quantile of the subsamples'.
-- *Families:* the three families of communities that shared a higher-order dimension in all five structures of Study 3 (smoothness: roughness, persistence, recurrence duration, recurrence times and slowness; pattern diversity with unfolding; the two posterior ordinal entropies). Each replicates when its communities (those of Study 3, by their items) have the same higher-order dimension in PREDICT, that of most of each community's items. The ordinal entropies must also be in another dimension than the other two families.
+- *Families:* the three families of communities that shared a higher-order dimension in all four structures of Study 3's structure sample (the main one and the three other conditions and references; with all participants, the first one split in two) (smoothness: roughness, persistence, recurrence duration, recurrence times and slowness; pattern diversity with unfolding; the two posterior ordinal entropies). Each replicates when its communities (those of Study 3, by their items) have the same higher-order dimension in PREDICT, that of most of each community's items. The ordinal entropies must also be in another dimension than the other two families.
 - *Spectrum:* the share of the variance of the scores of PREDICT's communities and dimensions explained by the 10 spectral features (absolute band powers and spectral parameters), against Study 3.
 - *References:* the same with the linked mastoids (without bootstrap, as the invariance of Study 3), and the agreement between PREDICT's two structures.
 
@@ -626,7 +657,8 @@ whole_features <- setdiff(s3$items$index, regional_items)
 # The items in the order of Study 3 (the columns of its features, grouped by family, the regional ones expanded
 # in place), since the Louvain consensus can depend on the order of the items
 study3_csv <- "../data/features/ds005385_study3/features.csv"
-study3_columns <- names(data.table::fread(study3_csv, nrows = 0))
+study3_file_columns <- names(data.table::fread(study3_csv, nrows = 0))
+study3_columns <- c(study3_file_columns, paste0("Complexity_", lz_names)) # fLZc and LZs joined after them, as in 3_structure.qmd
 bases <- study3_columns[study3_columns %in% c(whole_features, regional_features)]
 bases <- bases[order(match(str_remove(bases, "_.*"), unique(str_remove(bases, "_.*"))))]
 items <- unlist(map(bases, \(f) if (f %in% regional_features) paste0(f, c("_Frontal", "_Posterior")) else f))
@@ -670,8 +702,9 @@ n_predict <- nrow(x_predict$csd)
 
 # Dortmund: the structure sample of Study 3 (the participants not in the calibration sample), before the
 # battery, in its channels
-recordings_dortmund <- data.table::fread(study3_csv, select = c(dortmund_ids, needed)) |>
+recordings_dortmund <- data.table::fread(study3_csv, select = c(dortmund_ids, intersect(needed, study3_file_columns))) |>
   as_tibble() |>
+  left_join(lz_tiers, by = dortmund_ids) |> # fLZc and LZs (a run of their own), for all 608 participants
   filter(acquisition == "pre", task == "EyesClosed", reference %in% c("csd", "mastoids"), !participant_id %in% calibration_ids) |>
   average_items(channels_dortmund)
 x_dortmund <- map(c(csd = "csd", mastoids = "mastoids"), \(ref) items_of(recordings_dortmund, ref))
@@ -694,7 +727,8 @@ agreement <- function(a, b) { # Adjusted Rand index, on the items that have a co
 }
 agreements <- \(m, with = membership_s3) map_dbl(c(lower = "lower", higher = "higher"), \(l) agreement(m[[l]][items], with[[l]][items]))
 
-# The families: the communities of Study 3 that shared a higher-order dimension in all its structures (by their labels)
+# The families: the communities of Study 3 that shared a higher-order dimension in all the structures of its
+# structure sample (by their labels)
 family_labels <- list(
   Smoothness = c("Roughness", "Persistence", "Recurrence duration", "Recurrence times", "Slowness"),
   `Pattern diversity and unfolding` = c("Pattern diversity", "Unfolding"),

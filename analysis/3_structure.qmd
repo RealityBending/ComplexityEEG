@@ -14,12 +14,12 @@ execute:
 
 ## Workflow
 
-The features are computed by [`make_features.py`](make_features.py) and analysed in three reports: the [parameters of the complexity indices](1_parameters.html), their [differences between scalp locations](2_location.html), and the structure of the indices (this one). The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
+The features are computed by [`make_features.py`](make_features.py) and analysed in four reports: the [parameters of the complexity indices](1_parameters.html), their [differences between scalp locations](2_location.html), the structure of the indices (this one), and the [replication](4_replication.html) of these findings on an independent dataset. The figure is drawn with Graphviz from [`workflow.dot`](workflow.dot).
 
 ```{dot}
 //| file: workflow.dot
 //| label: fig-workflow
-//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Dashed boxes are planned steps. Hover over a step for details, and click an analysis step to go to its section."
+//| fig-cap: "Workflow of the study. Frames are loops: the steps inside them are repeated for each recording, reference, channel and clean epoch. Preprocessing is in blue, spectral features in green, the choice of the parameters of the complexity indices in orange, and analysis in grey. Hover over a step for details, and click an analysis step to go to its section."
 ```
 
 ## Setup
@@ -72,10 +72,11 @@ The features are computed for each channel by [`make_features.py`](make_features
 - Band power: absolute and relative power in each frequency band
 - Spectral parameters (FOOOF): aperiodic (1/f) offset and exponent, and the frequency, power and bandwidth of the alpha peak
 - Signal quality: the proportion of epochs in which the channel was interpolated (by autoreject, or as a bad channel), the kurtosis and the amplitude variability of the signal, and the proportion of rejected epochs of the recording. An index or a cluster that correlates with them captures, or is sensitive to, noise rather than brain activity.
+- Time-series descriptors: the 22 features of catch22, which describe the distribution, autocorrelation, spectrum, motifs and fluctuations of the signal. Like the spectral and signal-quality features, they are external markers of the structure, at the [end of the report](#descriptors).
 - Embedding features: in the windows of the complexity indices, with the delay and dimension fixed for the population, how each signal relates to them: its optimal delay, the steepest slope of its false-neighbour curve, the proportion of false neighbours left at the fixed dimension, and the tolerance at which approximate entropy is maximal, with that maximum (see the [first report](1_parameters.html#delay)). They describe the dynamics of each signal, as the complexity indices do, so they enter the structure with them.
-- Complexity indices, named by type (NeuroKit2's families): entropy (`Entropy_`: sample, approximate, Kolmogorov, permutation, weighted and conditional permutation, bubble, increment, dispersion, symbolic dynamic, slope, SVD, cosine similarity, range, Kozachenko–Leonenko, distribution, angular, phase, grid, differential, cumulative residual, spectral, attention, multiscale entropy (with the tolerance of the window or of each scale), entropy power, the entropy rate, entropy of entropy and the average entropy, and, added on 2026-11-25, fuzzy entropy with *n* = 2 and refined composite multiscale entropy), information (`Information_`: Fisher and Fisher–Shannon information), fractal (`Fractal_`: correlation dimension, Higuchi's, Katz's and Petrosian's fractal dimensions, DFA, and the singularity spectrum of multifractal DFA, `Fractal_MFDFA_`) and complexity (`Complexity_`: Lempel-Ziv complexity, Hjorth's complexity and mobility, the largest Lyapunov exponent, and recurrence quantification analysis with the Euclidean distance, `Complexity_RQAE_`). The other outputs of these indices that are indices of their own are included (Hjorth's mobility, and the average entropy, an output of entropy of entropy), and the indices added on 2026-11-05 (e.g., the Hurst exponent, line length, time irreversibility). Each index is computed once, in all channels, in the windows of its tier (2, 8 or 16 s, see below). Their calls and settings are in [`indices.md`](indices.md).
+- Complexity indices, named by type (NeuroKit2's families): entropy (`Entropy_`: sample, approximate, Kolmogorov, permutation, weighted and conditional permutation, bubble, increment, dispersion, symbolic dynamic, slope, SVD, cosine similarity, range, Kozachenko–Leonenko, distribution, angular, phase, grid, differential, cumulative residual, spectral, attention, multiscale entropy (with the tolerance of the window or of each scale), entropy power, the entropy rate, entropy of entropy and the average entropy, and, added on 2026-11-25, fuzzy entropy with *n* = 2 and refined composite multiscale entropy), information (`Information_`: Fisher and Fisher–Shannon information), fractal (`Fractal_`: correlation dimension, Higuchi's, Katz's and Petrosian's fractal dimensions, DFA, and the singularity spectrum of multifractal DFA, `Fractal_MFDFA_`) and complexity (`Complexity_`: Lempel-Ziv complexity and its two versions of consciousness science, Barnett's fLZc and Schartner's LZs, Hjorth's complexity and mobility, the largest Lyapunov exponent, and recurrence quantification analysis with the Euclidean distance, `Complexity_RQAE_`). The other outputs of these indices that are indices of their own are included (Hjorth's mobility, and the average entropy, an output of entropy of entropy), and the indices added on 2026-11-05 (e.g., the Hurst exponent, line length, time irreversibility). Each index is computed once, in all channels, in the windows of its tier (2, 8 or 16 s, see below). Their calls and settings are in [`indices.md`](indices.md).
 
-All the features come from one run of all 608 participants (`ds005385_study3`, 2026-11-27), computed from the same clean epochs of each recording.
+All the features come from one run of all 608 participants (`ds005385_study3`, 2026-11-27), computed from the same clean epochs of each recording, but fLZc and LZs, computed from the same clean epochs in a run of their own (`ds005385_lz_tiers`).
 
 The quality control of the preprocessing and the choice of the parameters of the complexity indices are in the [first report](1_parameters.html).
 
@@ -89,21 +90,38 @@ min_r2 <- 0.8 # Spectral parameters of channels with a poorer fit are treated as
 # (tier_short(), tier_medium() and tier_long() of make_features.py, in all channels), in columns
 # <type>_<index>[_<output>], and the spectral, signal-quality and embedding features. Only the columns needed
 study3_dir <- "../data/features/ds005385_study3"
-params <- jsonlite::read_json(file.path(study3_dir, "params.json"))
 study3_csv <- file.path(study3_dir, "features.csv")
 study3_columns <- names(data.table::fread(study3_csv, nrows = 0))
+
+# Barnett's fLZc and Schartner's LZs, the Lempel-Ziv complexities of consciousness science, at their tiers
+# (tier_lz()), computed for the 608 participants in a run of their own, from the same clean epochs. Its
+# parameters are those of the run of Study 3, with these two indices in the tiers
+lz_dir <- "../data/features/ds005385_lz_tiers"
+lz_names <- c("fLZc", "LZs")
+params <- jsonlite::read_json(file.path(lz_dir, "params.json"))
+params_study3 <- jsonlite::read_json(file.path(study3_dir, "params.json"))
+stopifnot(
+  identical(params[names(params) != "tier_indices"], params_study3[names(params_study3) != "tier_indices"]),
+  identical(map(params$tier_indices, \(t) setdiff(unlist(t$indices), lz_names)), map(params_study3$tier_indices, \(t) unlist(t$indices)))
+)
+lz_tiers <- data.table::fread(file.path(lz_dir, "features.csv"), select = c(identifiers, paste0("Complexity_", lz_names))) |>
+  as_tibble()
+
 df <- data.table::fread(study3_csv, select = c(identifiers, grep("^QC_(SpecParam_R2|TierWindows_)|^(Freqband|Freqspec|Quality|Embedding|Entropy|Information|Fractal|Complexity)_", study3_columns, value = TRUE))) |>
   as_tibble() |>
+  left_join(lz_tiers, by = identifiers) |>
   filter(reference %in% names(references))
 
 # The tier features of the calibration sample (the first 108 participants, Studies 1 and 2), computed with
-# the tiers of the rules (rules.md) in a run of their own (2026-11-25): rule 7 is applied to them
+# the tiers of the rules (rules.md) in a run of their own (2026-11-25), with fLZc and LZs: rule 7 is applied to them
 tiers_dir <- "../data/features/ds005385_tiers"
-stopifnot(identical(params, jsonlite::read_json(file.path(tiers_dir, "params.json")))) # The same tiers and settings
+stopifnot(identical(params_study3, jsonlite::read_json(file.path(tiers_dir, "params.json")))) # The same tiers and settings
 tier_features <- data.table::fread(file.path(tiers_dir, "features.csv")) |>
   as_tibble() |>
+  left_join(lz_tiers, by = identifiers) |>
   select(all_of(identifiers), matches("^(Entropy|Information|Fractal|Complexity)_")) |>
   filter(reference %in% names(references))
+rm(lz_tiers)
 calibration_ids <- unique(tier_features$participant_id)
 
 # The run of Study 3 reused their cached tier features: the same values
@@ -456,7 +474,8 @@ index_settings <- list(
   FI = c("delay", "dimension"), FSI = "density estimator",
   CD = c("delay", "dimension", "radii"), HFD = "k max", KFD = character(), PFD = "binarization", DFA = c("scales", "detrending order"),
   MFDFA = c("scales", "detrending order", "q values"),
-  LZC = "binarization", Hjorth = character(), HjorthMobility = character(),
+  LZC = "binarization", fLZc = c("binarization", "random sequences"), LZs = c("binarization", "shuffled copies"),
+  Hjorth = character(), HjorthMobility = character(),
   CWPEn = c("delay", "dimension"), PLZC = c("delay", "dimension"), CJS = c("delay", "dimension"),
   MIG = c("delay", "dimension", "binarization"), FC = c("delay", "dimension", "binarization"),
   Hurst = "scales", SDA = "scales", PSDFD = "spectrum estimator", NLD = character(),
@@ -701,12 +720,71 @@ The main structure is drawn as a tree (@fig-ega): the indices are grouped into t
 
 hierarchical <- boot$EGA.type == "hierega"
 
-# Lower-order communities, ordered by higher-order dimension, with the loading of their score on it
-higher_loads <- if (hierarchical) net.loads(boot$EGA$higher_order, loading.method = "revised")$std
+# Proposed label of each community, what its indices compute, and its family (the groups that recur across
+# the structures, see Higher order), attached to one of its indices (the anchor): the numbers of the
+# communities change with the data, so a community takes the labels of the anchors it contains. They are
+# discussed in the Interpretation, and defined here because they also set the direction of the scores (below):
+# a label names a direction (e.g., slowness), so its community is scored in the direction of its anchor, and a
+# higher-order dimension in that of its anchor's community (oriented = FALSE: a label that names no direction)
+anchors <- tribble(
+  ~index, ~label, ~family, ~oriented, ~computes,
+  "Fractal_LL", "Roughness", "Aperiodic", TRUE, "How far the signal moves between consecutive samples (4 ms), for its amplitude: line length, Katz, Sevcik, mobility, binary irregularity",
+  "Fractal_DFA", "Persistence", "Aperiodic", TRUE, "Scaling exponent of the fluctuations over 40–200 ms: how long a deviation lasts",
+  "Complexity_RQAE_L", "Recurrence duration", "Aperiodic", TRUE, "Length of the diagonal and vertical lines of the recurrence plot, at a fixed recurrence rate (1%): how long the trajectory stays close to an earlier one, or trapped in a state, rather than how often it recurs",
+  "Complexity_RQAE_WEn", "Recurrence times", "Aperiodic", TRUE, "Time before the trajectory comes back to a state, and its entropy; the divergence of neighbouring trajectories",
+  "Complexity_Hjorth", "Slowness", "Aperiodic", TRUE, "How slowly the signal changes: the delay at the first minimum of the mutual information, Hjorth's complexity, the multiscale entropy of the posterior channels; the dimensions from the dispersion and from the slope of the spectrum, the average entropy and the diagonal recurrences reversed",
+  "Entropy_SampEn", "Unpredictability", "Unpredictability", TRUE, "Probability that vectors that match over 4 points (84 ms) no longer match at the next one: sample entropy and its relatives",
+  "Entropy_DiffEn", "Normality", "Unpredictability", TRUE, "How close to a normal distribution the values of a standardized window are (a normal distribution has the largest differential entropy for a given variance, and the smallest Fisher–Shannon information), and how evenly they fill state space: differential and grid entropy, correlation dimension; Fisher–Shannon information reversed",
+  "Entropy_SVDEn", "Pattern diversity", "Embedding diversity", TRUE, "How evenly the embedded vectors use the directions and the amplitude classes available: SVD, dispersion and symbolic dynamic entropy; Fisher information and the similarity of consecutive vectors reversed",
+  "Embedding_FNN_Floor", "Unfolding", "Embedding diversity", TRUE, "False neighbours left at the chosen dimension, and how fast they fall: how much the signal fills the embedding space",
+  "Entropy_PermEn_Frontal", "Frontal ordinal entropy", "Embedding diversity", TRUE, "Diversity of the rank orders of 4 points 28 ms apart, in the frontal channels",
+  "Entropy_PermEn_Posterior", "Posterior ordinal entropy", "Alpha rhythmicity", TRUE, "The same, in the posterior channels",
+  "Entropy_CPEn_Posterior", "Posterior conditional ordinal entropy", "Alpha rhythmicity", TRUE, "The same, given the preceding rank order",
+  "Entropy_BubbEn", "Alpha–delta balance", "Alpha rhythmicity", TRUE, "No common computation: the swaps that sort the embedded vectors (bubble entropy), the decorrelation time; the entropy of the angles between the vectors reversed. Named after what its score follows: it rises with relative delta power and falls with relative alpha power",
+  "Entropy_PhasEn", "Increment patterns", "Increments", TRUE, "Distribution of the slopes between successive points, and of their changes: slope and phase entropy",
+  "Fractal_PFD", "Extrema density", "Increments", TRUE, "Number of local extrema (Petrosian, Higuchi), and the Lempel-Ziv complexity of the rank orders and of the amplitude envelope, with the regularity of the intervals between extrema (attention entropy) and the determinism of the recurrences reversed; the shape of the multifractal spectrum",
+  "Entropy_IncrEn_Posterior", "Posterior increments", "Increments", TRUE, "Entropy of the signs and sizes of the increments, in the posterior channels; the fluctuation of the multifractal spectrum reversed",
+  "Complexity_UDB_Posterior", "Temporal asymmetry", "Temporal asymmetry", FALSE, "Differences between the signal and its time-reversed copy: rises against falls"
+)
+higher_anchors <- tribble(
+  ~index, ~label, ~reading,
+  "Fractal_DFA", "Smoothness", "Smooth and persistent against rough: the steepness of the spectrum",
+  "Entropy_PermEn_Posterior", "Arrhythmicity", "Absence of a dominant (alpha) rhythm",
+  "Entropy_SVDEn", "Fast-activity diversity", "Variety of the patterns at the scale of the embedding (28–84 ms): the share of beta, and transients"
+)
+
 # EGAnet's objects name the communities as text, zero-padded from 10 communities on ("01"): the
 # name among keys of each community number k
 community_key <- \(keys, k) keys[match(as.numeric(k), as.numeric(keys))]
 higher_key <- \(k) community_key(names(boot$EGA$higher_order$wc), k)
+membership <- ega_level(boot, "lower")$membership
+
+# Network loadings (standardized, revised) of the indices on the communities, and of the communities on the
+# higher-order dimensions. Their direction is arbitrary: EGAnet scores each community and dimension in the
+# direction of most of its items. Each labelled one is scored in the direction of its label instead (above)
+positive <- \(x) if_else(x < 0, -1, 1)
+lower_loads <- as.matrix(net.loads(if (hierarchical) boot$EGA$lower_order else boot$EGA, loading.method = "revised")$std)
+lower_sign <- set_names(rep(1, ncol(lower_loads)), colnames(lower_loads)) # By community
+for (i in intersect(filter(anchors, oriented)$index, names(membership))) {
+  k <- community_key(colnames(lower_loads), membership[[i]])
+  lower_sign[k] <- positive(lower_loads[i, k])
+}
+# An index's loading on a community (its own or another) only depends on the direction of that community: the
+# revised loadings sum its edges with the members of the community, each in the direction of the community
+lower_loads <- sweep(lower_loads, 2, lower_sign, "*")
+higher_loads <- if (hierarchical) as.matrix(net.loads(boot$EGA$higher_order, loading.method = "revised")$std)
+if (hierarchical) {
+  higher_loads <- higher_loads * unname(lower_sign[community_key(names(lower_sign), rownames(higher_loads))]) # Rows
+  higher_sign <- set_names(rep(1, ncol(higher_loads)), colnames(higher_loads)) # By dimension
+  for (i in intersect(higher_anchors$index, names(membership))) {
+    k <- community_key(rownames(higher_loads), membership[[i]])
+    d <- as.character(boot$EGA$higher_order$wc[[k]])
+    higher_sign[d] <- positive(higher_loads[k, d])
+  }
+  higher_loads <- sweep(higher_loads, 2, higher_sign, "*")
+}
+
+# Lower-order communities, ordered by higher-order dimension, with the loading of their score on it
 main_communities <- tibble(community = as.character(sort(unique(ega_level(boot, "lower")$membership)))) |>
   mutate(
     dimension = if (hierarchical) as.character(boot$EGA$higher_order$wc[higher_key(community)]) else "1",
@@ -715,7 +793,6 @@ main_communities <- tibble(community = as.character(sort(unique(ega_level(boot, 
   arrange(as.numeric(dimension), as.numeric(community))
 
 # Indices, ordered by community and by their loading on it, with their item stability at each level
-lower_loads <- net.loads(if (hierarchical) boot$EGA$lower_order else boot$EGA, loading.method = "revised")$std
 main_tree <- enframe(ega_level(boot, "lower")$membership, name = "index", value = "community") |>
   mutate(
     community = as.character(community),
@@ -740,11 +817,17 @@ higher_scores <- if (hierarchical) {
   higher_data <- set_names(as.data.frame(lower_scores), higher_key(colnames(lower_scores))) # Named as in the higher-order network
   net.scores(higher_data, A = boot$EGA$higher_order, loading.method = "revised")$scores$std.scores
 }
+# In the directions of the loadings above (a community's score flips with its loadings on the higher order, so
+# that the scores of the higher-order dimensions only flip with their own direction)
+score_sign <- lower_sign[community_key(names(lower_sign), colnames(lower_scores))]
+stopifnot(!anyNA(score_sign), !hierarchical || setequal(colnames(higher_scores), names(higher_sign)))
+lower_scores <- sweep(as.matrix(lower_scores), 2, score_sign, "*")
+if (hierarchical) higher_scores <- sweep(as.matrix(higher_scores), 2, higher_sign[colnames(higher_scores)], "*")
 ```
 
 ```{r}
 #| label: fig-ega
-#| fig-cap: "Hierarchical EGA of the indices in the main condition and reference. The indices (leaves) form the lower-order communities (numbered), which form the higher-order dimensions (H1, H2, …; colours of the nodes). Branch width: standardized network loading (revised) of each index on its community, and of the score of each community on its higher-order dimension, by which the indices are ordered in their community; green: positive loadings, red: negative ones (scored in the opposite direction to the others of the group). Links between the higher-order dimensions: correlation (Pearson) between their scores, printed, with the same width scale and colours. Leaf size: item stability at the lower order (proportion of bootstrap samples in which the index falls in its empirical community). The values are in @tbl-ega-items."
+#| fig-cap: "Hierarchical EGA of the indices in the main condition and reference. The indices (leaves) form the lower-order communities (numbered), which form the higher-order dimensions (H1, H2, …; colours of the nodes). Branch width: standardized network loading (revised) of each index on its community, and of the score of each community on its higher-order dimension, by which the indices are ordered in their community; green: positive loadings, red: negative ones (scored in the opposite direction to the group, which is scored in the direction of its label: see Interpretation). Links between the higher-order dimensions: correlation (Pearson) between their scores, printed, with the same width scale and colours. Leaf size: item stability at the lower order (proportion of bootstrap samples in which the index falls in its empirical community). The values are in @tbl-ega-items."
 #| fig-width: 10
 #| fig-height: 9.5
 
@@ -869,7 +952,7 @@ The values of both figures are in @tbl-ega-items, one row per index. The network
 
 ```{r}
 #| label: tbl-ega-items
-#| tbl-cap: "The main structure, index by index (the values of @fig-ega and @fig-ega-stability). Dimension and community: higher-order dimension and lower-order community (numbered as in @fig-ega), with the network loading of the community's score on its dimension (community loading). Loading: standardized network loading (revised) of the index on its community, negative when it is scored in the opposite direction to the others. Other: the other community on which its loading is the largest, and that loading. Stability: proportion of bootstrap samples in which the index falls in its empirical community (lower) and higher-order dimension (higher)."
+#| tbl-cap: "The main structure, index by index (the values of @fig-ega and @fig-ega-stability). Dimension and community: higher-order dimension and lower-order community (numbered as in @fig-ega), with the network loading of the community's score on its dimension (community loading). Loading: standardized network loading (revised) of the index on its community, negative when it is scored in the opposite direction to its community. Other: the other community on which its loading is the largest, and that loading. Stability: proportion of bootstrap samples in which the index falls in its empirical community (lower) and higher-order dimension (higher)."
 
 # Largest loading of each index on a community other than its own
 other_loads <- map2(main_tree$index, main_tree$community, \(i, k) {
@@ -950,7 +1033,11 @@ invariance <- expand_grid(reference = names(references), task = c("EyesClosed", 
 differences <- invariance |>
   select(task, reference, loadings) |>
   unnest(loadings) |>
-  mutate(p_BH = p.adjust(p, method = "BH"))
+  mutate(
+    # In the directions of the main structure (as in the tree; the test does not depend on them)
+    across(c(main_loading, loading, difference), \(x) x * unname(lower_sign[community_key(names(lower_sign), community)])),
+    p_BH = p.adjust(p, method = "BH")
+  )
 
 invariance_table <- invariance |>
   expand_grid(level = names(ega_levels)) |>
@@ -978,7 +1065,7 @@ knitr::kable(invariance_table, digits = 2)
 
 ```{r}
 #| label: fig-invariance
-#| fig-cap: "Network loading of each index on its community of the main structure (panels, numbered as in the main structure), in the main condition and reference (black lines) and in the others (points; *: different from the main one, corrected p < .05). Loadings are signed: negative when an index is scored in the opposite direction to the others of its community."
+#| fig-cap: "Network loading of each index on its community of the main structure (panels, numbered as in the main structure), in the main condition and reference (black lines) and in the others (points; *: different from the main one, corrected p < .05). Loadings are signed: negative when an index is scored in the opposite direction to its community (in the direction of its label, as in the tree)."
 #| fig-width: 18
 #| fig-height: 5.5
 
@@ -1126,42 +1213,15 @@ main_tree |>
 
 ## Interpretation {#interpretation}
 
-What do the communities and dimensions of the main structure measure? Labels are proposed here (2026-11-28; revised 2026-11-29), from what the indices of a community compute, from the spectral and signal-quality features that its score follows ([External markers](#external-markers)), and from where its indices fall in the other structures ([Invariance](#invariance), [Sensitivity analysis](#sensitivity)). They are a reading of the structure, written after seeing it and to be discussed, and not a result. A label names what the indices do to the signal, in the direction in which most of them are scored, rather than a property of the brain.
+What do the communities and dimensions of the main structure measure? Labels are proposed here (2026-11-28; revised 2026-11-29), from what the indices of a community compute, from the spectral and signal-quality features that its score follows ([External markers](#external-markers)), and from where its indices fall in the other structures ([Invariance](#invariance), [Sensitivity analysis](#sensitivity)). They are a reading of the structure, written after seeing it and to be discussed, and not a result. A label names what the indices do to the signal, rather than a property of the brain, and in which direction. The direction of a score is arbitrary (EGAnet scores each community and dimension in the direction of most of its items), so each community and dimension is scored in the direction that its label names, that of one of its indices (e.g., slowness rises with Hjorth's complexity, and smoothness with persistence), and its indices scored the other way have negative loadings.
 
 ```{r}
 #| label: interpretation
 
 stopifnot(hierarchical) # The reading below is that of a hierarchy
 
-# Proposed label of each community, what its indices compute, and its family (the groups that recur across
-# the structures, see Higher order), attached to one of its indices (the anchor): the numbers of the
-# communities change with the data, so a community takes the labels of the anchors it contains
-anchors <- tribble(
-  ~index, ~label, ~family, ~computes,
-  "Fractal_LL", "Roughness", "Aperiodic", "How far the signal moves between consecutive samples (4 ms), for its amplitude: line length, Katz, Sevcik, mobility, binary irregularity",
-  "Fractal_DFA", "Persistence", "Aperiodic", "Scaling exponent of the fluctuations over 40–200 ms: how long a deviation lasts",
-  "Complexity_RQAE_L", "Recurrence duration", "Aperiodic", "Length of the diagonal and vertical lines of the recurrence plot, at a fixed recurrence rate (1%): how long the trajectory stays close to an earlier one, or trapped in a state, rather than how often it recurs",
-  "Complexity_RQAE_WEn", "Recurrence times", "Aperiodic", "Time before the trajectory comes back to a state, and its entropy; the divergence of neighbouring trajectories",
-  "Complexity_Hjorth", "Slowness", "Aperiodic", "How slowly the signal changes: the delay at the first minimum of the mutual information, Hjorth's complexity; the dimensions from the dispersion and from the slope of the spectrum reversed",
-  "Entropy_SampEn", "Unpredictability", "Unpredictability", "Probability that vectors that match over 4 points (84 ms) no longer match at the next one: sample entropy and its relatives",
-  "Entropy_DiffEn", "Normality", "Unpredictability", "How close to a normal distribution the values of a standardized window are (a normal distribution has the largest differential entropy for a given variance, and the smallest Fisher–Shannon information), and how evenly they fill state space: differential and grid entropy, correlation dimension; Fisher–Shannon information reversed",
-  "Entropy_SVDEn", "Pattern diversity", "Embedding diversity", "How evenly the embedded vectors use the directions and the amplitude classes available: SVD, dispersion and symbolic dynamic entropy; Fisher information and the similarity of consecutive vectors reversed",
-  "Embedding_FNN_Floor", "Unfolding", "Embedding diversity", "False neighbours left at the chosen dimension, and how fast they fall: how much the signal fills the embedding space",
-  "Entropy_PermEn_Frontal", "Frontal ordinal entropy", "Embedding diversity", "Diversity of the rank orders of 4 points 28 ms apart, in the frontal channels",
-  "Entropy_PermEn_Posterior", "Posterior ordinal entropy", "Alpha rhythmicity", "The same, in the posterior channels",
-  "Entropy_CPEn_Posterior", "Posterior conditional ordinal entropy", "Alpha rhythmicity", "The same, given the preceding rank order",
-  "Entropy_BubbEn", "Alpha–delta balance", "Alpha rhythmicity", "No common computation: the swaps that sort the embedded vectors (bubble entropy), the decorrelation time; the entropy of the angles between the vectors reversed. Named after what its score follows: it rises with relative delta power and falls with relative alpha power",
-  "Entropy_PhasEn", "Increment patterns", "Increments", "Distribution of the slopes between successive points, and of their changes: slope and phase entropy",
-  "Fractal_PFD", "Extrema density", "Increments", "Number of local extrema (Petrosian), with the regularity of the intervals between them (attention entropy) reversed; the shape of the multifractal spectrum",
-  "Entropy_IncrEn_Posterior", "Posterior increments", "Increments", "Entropy of the signs and sizes of the increments, in the posterior channels; the fluctuation of the multifractal spectrum reversed",
-  "Complexity_UDB_Posterior", "Temporal asymmetry", "Temporal asymmetry", "Differences between the signal and its time-reversed copy: rises against falls"
-)
-higher_anchors <- tribble(
-  ~index, ~label, ~reading,
-  "Fractal_LL", "Smoothness", "Smooth and persistent against rough: the steepness of the spectrum",
-  "Entropy_PermEn_Posterior", "Arrhythmicity", "Absence of a dominant (alpha) rhythm",
-  "Entropy_SVDEn", "Fast-activity diversity", "Variety of the patterns at the scale of the embedding (28–84 ms): the share of beta, and transients"
-)
+# The labels (anchors, higher_anchors) are defined with the tree (Hierarchical EGA), since they set the
+# direction of the scores
 
 # Correlations of a score with the external markers, the strongest ones, and the variance of the score that a
 # linear model of some markers explains (complete cases)
@@ -1247,7 +1307,7 @@ solutions <- c(
 
 ```{r}
 #| label: tbl-interpretation
-#| tbl-cap: "Proposed labels of the lower-order communities of the main structure (numbered as in @fig-ega). Family: the group of communities it falls with across the structures (see Higher order). Indices: ordered by their loading; (−): negative loading, scored in the opposite direction to the others."
+#| tbl-cap: "Proposed labels of the lower-order communities of the main structure (numbered as in @fig-ega). Family: the group of communities it falls with across the structures (see Higher order). Indices: ordered by their loading; (−): negative loading, scored in the opposite direction to the community (that of its label)."
 
 interpretation |>
   transmute(Dimension = paste0("H", dimension), Community = community, Label, Family, `What its indices compute` = Computes, Indices) |>
@@ -1301,13 +1361,38 @@ imap(solutions, \(membership, name) {
 
 What recurs across the structures (@tbl-interpretation-solutions) is five families of communities rather than three dimensions:
 
-- **Aperiodic.** Roughness, persistence, recurrence duration, recurrence times and slowness share a dimension in every structure. Their scores are close to collinear, in opposite directions (roughness against persistence and recurrence duration), and follow the aperiodic exponent.
-- **Embedding diversity.** Pattern diversity and unfolding share a dimension in every structure. The frontal ordinal entropies are with them with the eyes closed, and apart with the eyes open.
-- **Alpha rhythmicity.** The two communities of posterior ordinal entropies share a dimension in every structure, which is never that of the aperiodic or of the embedding-diversity family. The alpha–delta balance (bubble and angular entropy) is with them with the eyes closed only, when alpha dominates.
-- **Increments.** Increment patterns, extrema density and posterior increments, which are computed from the differences between successive points or from their extrema, share a dimension with all participants and with the mastoids and the eyes closed. The main structure splits them between two dimensions.
-- **Unpredictability.** Sample entropy and its relatives are with the aperiodic family in the main structure and with the mastoids, and apart from it, with normality, with all participants and partly with the CSD and the eyes open. Normality is with embedding diversity with the mastoids. It is the least settled family.
+- **Aperiodic.** Roughness, persistence, recurrence duration, recurrence times and slowness share a dimension in the four structures of the structure sample (the main one and the three other conditions and references). With all participants, they split in two: roughness and the two recurrence communities (with unpredictability), and persistence and slowness. Their scores are close to collinear, in opposite directions (roughness against persistence and recurrence duration), and follow the aperiodic exponent.
+- **Embedding diversity.** Pattern diversity and unfolding share a dimension in every structure. The frontal ordinal entropies are with them with the eyes closed in the structure sample, and apart with the eyes open and with all participants.
+- **Alpha rhythmicity.** The two communities of posterior ordinal entropies share a dimension in every structure, which is never that of the aperiodic or of the embedding-diversity family. The alpha–delta balance (bubble and angular entropy) is with them with the eyes closed only, when alpha dominates (half of its indices with all participants).
+- **Increments.** Increment patterns, extrema density and posterior increments, which are computed from the differences between successive points or from their extrema, share a dimension with the mastoids and the eyes closed only. Extrema density and posterior increments also share one in the main structure and with all participants, without increment patterns.
+- **Unpredictability.** Sample entropy and its relatives are with the aperiodic family (with all participants, with its part that holds roughness) in every structure but that of the CSD with the eyes open, where they are partly with normality. Normality is with them in the main structure, with embedding diversity with the mastoids, and with the posterior ordinal entropies with all participants. It is the least settled family.
 
 Temporal asymmetry belongs to none of them.
+
+```{r}
+#| label: randomness
+
+# The two distinctions of the paper's Introduction (2026-12-17). Randomness against structure: the Jensen–Shannon
+# statistical complexity (CJS, dropped as redundant with permutation entropy, the source it is computed from) against
+# permutation entropy (normalized), across participants, in each condition, reference and region, with the median of
+# permutation entropy. Variety against predictability: the correlation between the scores of two communities
+cjs <- data |>
+  select(task, reference, matches("^[A-Za-z]+_(PermEn|CJS)_(Frontal|Posterior)$")) |>
+  pivot_longer(-c(task, reference), names_to = c(".value", "region"), names_pattern = "^[A-Za-z]+_(PermEn|CJS)_(Frontal|Posterior)$") |>
+  summarise(r = cor(PermEn, CJS, use = "complete.obs"), PermEn = median(PermEn, na.rm = TRUE), .by = c(task, reference, region))
+score_cor <- \(a, b) cor(interpretation$score[[labelled(a)]], interpretation$score[[labelled(b)]])
+# The higher-order dimension of most of the items of a community, in a structure (the text says that pattern
+# diversity and unpredictability never share one)
+dimension_of <- function(label, membership) {
+  items <- main_tree$index[main_tree$community == interpretation$community[labelled(label)]]
+  names(which.max(table(membership[items])))
+}
+memberships <- c(list(Main = set_names(as.character(main_tree$dimension), main_tree$index)), solutions)
+stopifnot(
+  nrow(cjs) == 8, all(cjs$r < 0),
+  all(map_lgl(memberships, \(m) dimension_of("Pattern diversity", m) != dimension_of("Unpredictability", m)))
+)
+```
 
 ### Reading
 
@@ -1316,6 +1401,7 @@ Temporal asymmetry belongs to none of them.
 - **Beyond the spectrum.** Temporal asymmetry is not determined by the spectrum, since a signal and its time-reversed copy have the same power spectrum. Its score still follows relative alpha power (r = `r label_r("Temporal asymmetry", "Freqband_RelPower_Alpha")`), which an alpha rhythm whose rises and falls differ in steepness could explain. It is also hardly a community: its indices are the least tied together (@tbl-ega-items). The time irreversibility and the up–down balance change sign when the signal is inverted (rises become falls), unlike the rotational asymmetry (which compares each pattern of 3 samples with its rotation by 180°, i.e., reversed in time and inverted). Their sign therefore depends on the polarity of a source at the electrode, which differs between frontal and posterior sites for a dipolar source and changes with the reference. This could explain why their frontal and posterior values correlate negatively (in the [second report](2_location.html), with the CSD and with the average reference), and why the frontal and posterior up–down balance load in opposite directions here, while the two rotational asymmetries load in the same one. Their absolute value would then be the measure of asymmetry that does not depend on the polarity; this is a hypothesis, not tested here. Normality follows the variability of the amplitude across epochs (r = `r label_r("Normality", "Quality_AmplitudeVariability")`): in a standardized window of 8–16 s, changes of the amplitude between its epochs make the distribution of its values heavier-tailed than a normal one. It may therefore reflect artefacts or the non-stationarity of the amplitude as much as the dynamics. Whether a structure remains once the spectrum is removed (the structure of the residuals of the indices, or of phase-randomized surrogates) is not tested here.
 - **Noise.** The scores that the signal-quality features explain most (R²) are `r label_list(transmute(slice_max(interpretation, Quality, n = 3), Label, value = Quality))`: through the amplitude variability for normality, and through the kurtosis (transients) for the embedding-diversity family. The signal-quality features explain almost as much of the score of fast-activity diversity (R² = `r sprintf("%.2f", higher_table$Quality[higher_table$Label == "Fast-activity diversity"])`) as the spectral ones (`r sprintf("%.2f", higher_table$Spectral[higher_table$Label == "Fast-activity diversity"])`): with the CSD, part of its beta power may come from muscle activity, and part of its kurtosis from transients, of the brain or not.
 - **Windows.** The communities partly follow the tiers (@tbl-interpretation-markers): the indices of roughness are all computed in 2-s windows, those of normality in 8- and 16-s windows, and those of temporal asymmetry in 16-s windows. The tiers follow what the indices estimate (a distribution needs long windows), so the two cannot be told apart here, but indices computed in the same windows also share their noise.
+- **Randomness and predictability.** The Introduction of the paper distinguishes the randomness of a signal from its structure, and the variety of its patterns from the predictability of their succession. On the second, pattern diversity (how evenly the embedded vectors use the directions and amplitude classes available) and unpredictability (sample entropy and its relatives, which estimate how predictable the next value is from the previous ones) are in different dimensions in every structure (@tbl-interpretation-solutions). The score of unpredictability is instead close to that of roughness (r = `r sprintf("%.2f", score_cor("Unpredictability", "Roughness"))`), which holds Lempel-Ziv complexity, an estimate of the entropy rate. For the rank orders, the two are not told apart: conditional permutation entropy (the entropy of the rank of the next value given the pattern before it) is in the community of permutation entropy in the frontal channels, and in a community close to collinear with it in the posterior ones (r = `r sprintf("%.2f", score_cor("Posterior ordinal entropy", "Posterior conditional ordinal entropy"))`). On the first, the Jensen–Shannon statistical complexity, meant to quantify structure rather than randomness, is redundant with the permutation entropy it is computed from, and in the opposite direction (Pearson's r = `r paste(unique(sprintf("%.2f", range(cjs$r))), collapse = " to ")` across participants, in each condition, reference and region). With the delay and dimension of the tiers, the ordinal patterns of the EEG are almost as evenly distributed as those of white noise (normalized permutation entropy, median `r paste(unique(sprintf("%.2f", range(cjs$PermEn))), collapse = "–")`), where the possible values of the statistical complexity shrink to 0 as the entropy approaches its maximum (Rosso et al., 2007). On this measure, more entropy means less structure in the resting-state EEG, not more.
 
 For the recommendations, this would argue for one index per family rather than per community, and for saying, for each, which spectral feature it mostly re-expresses.
 
@@ -1392,6 +1478,171 @@ recommended |>
 
 The full map has `r nrow(recommended)` indices, one per community, and the minimal set `r sum(recommended$minimal)`, one per family: `r combine(sprintf("%s (%s)", short_name(recommended$index[recommended$minimal]), str_to_lower(recommended$Family[recommended$minimal])))`. Whether they cover, and represent, the structure of an independent dataset is tested on PREDICT ([fourth report](4_replication.html#recommended)).
 
+## Time-series descriptors {#descriptors}
+
+Do the communities and dimensions follow descriptors of the signal that are not complexity indices? The network scores of the main structure (as in [External markers](#external-markers), with the labels of the [Interpretation](#interpretation)) are correlated with such descriptors, in the main condition and reference, grouped by what they describe:
+
+- **Band power:** absolute and relative power in the five bands, and the relative power in the lowest fifth of the frequencies, below 25 Hz (`low_freq_power`).
+- **Spectral parameters:** the aperiodic offset and exponent, and the frequency, power and bandwidth of the alpha peak (FOOOF), and the median frequency of the power spectrum (`median_freq`).
+- **Autocorrelation:** the time scales of the autocorrelation (its first 1/e crossing, `acf_timescale`, and its first minimum, `acf_first_min`), its periodicity (the first peak that meets the criteria of Wang et al., `periodicity`), the automutual information at a lag of 2 samples (`ami2`), the change of the correlation length after differencing (`whiten_timescale`), and how the transitions between three equiprobable symbols vary, at the decorrelation time (`transition_variance`).
+- **Local fluctuations:** the proportion of successive differences larger than 0.04 SD (`high_fluctuation`), the longest runs of successive decreases (`stretch_decreasing`) and of values above the mean (`stretch_high`), and the error of a forecast by the mean of the three previous samples (`forecast_error`).
+- **Distribution:** the mode of the distribution of the values (5- and 10-bin histograms, `mode_5`, `mode_10`), and the timing of the extreme values above and below the mean (`outlier_timing_pos`, `outlier_timing_neg`).
+- **Signal quality:** the proportion of epochs in which the channel was interpolated, the kurtosis and the amplitude variability of the signal, and the proportion of rejected epochs.
+
+The descriptors in lower case come from [catch22](https://github.com/DynamicsAndNeuralSystems/catch22) (Lubba et al., 2019), 22 time-series features selected from the more than 7,000 of hctsa (Fulcher et al., 2013) for their accuracy across time-series classification tasks and their low redundancy. They are computed in the 8-s windows of consecutive clean epochs (standardized), in all channels, from the same clean epochs as the other features (`catch22_features()` of [`make_features.py`](make_features.py), in a run of its own, `ds005385_catch22`), and averaged across all the channels, like the others. Six of the 22 are left out: they measure the same kinds of things as the complexity indices or the embedding features of the structure, so their correlations with the scores would be circular. They are `entropy_pairs` (a symbolic entropy), `dfa` and `rs_range` (fluctuation analyses), `trev` (a time irreversibility, as the index Trev), `ami_timescale` (the first minimum of the automutual information, the criterion of the delay) and `embedding_dist` (distances in a two-dimensional embedding).
+
+```{r}
+#| label: descriptors-data
+
+# The catch22 descriptors of the 608 participants (catch22_features() of make_features.py), in a run of their own
+# from the same clean epochs. Its parameters are those of the run of fLZc and LZs, with the window of catch22
+catch22_dir <- "../data/features/ds005385_catch22"
+params_catch22 <- jsonlite::read_json(file.path(catch22_dir, "params.json"))
+stopifnot(identical(params_catch22[names(params_catch22) != "catch22"], params))
+catch22_csv <- file.path(catch22_dir, "features.csv")
+catch22_columns <- grep("^Catch22_", names(data.table::fread(catch22_csv, nrows = 0)), value = TRUE)
+
+# Left out: the descriptors that are complexity measures by construction (see the text). The others, in the group
+# of what they describe
+complexity_like <- paste0("Catch22_", c("entropy_pairs", "dfa", "rs_range", "trev", "ami_timescale", "embedding_dist"))
+catch22_groups <- c(
+  low_freq_power = "Band power", median_freq = "Spectral parameters",
+  acf_timescale = "Autocorrelation", acf_first_min = "Autocorrelation", periodicity = "Autocorrelation",
+  ami2 = "Autocorrelation", whiten_timescale = "Autocorrelation", transition_variance = "Autocorrelation",
+  high_fluctuation = "Local fluctuations", stretch_decreasing = "Local fluctuations", stretch_high = "Local fluctuations",
+  forecast_error = "Local fluctuations",
+  mode_5 = "Distribution", mode_10 = "Distribution", outlier_timing_pos = "Distribution", outlier_timing_neg = "Distribution"
+)
+names(catch22_groups) <- paste0("Catch22_", names(catch22_groups))
+catch22_used <- setdiff(catch22_columns, complexity_like)
+stopifnot(all(complexity_like %in% catch22_columns), setequal(names(catch22_groups), catch22_used))
+
+# One row per participant of the main structure: the mean across the channels of the other features
+catch22 <- data.table::fread(catch22_csv, select = c(identifiers, catch22_used)) |>
+  as_tibble() |>
+  filter(task == main[["task"]], reference == main[["reference"]], acquisition == "pre", channel %in% channels) |>
+  summarise(across(all_of(catch22_used), mean), .by = participant_id)
+descriptors <- as.data.frame(markers)
+descriptors[catch22_used] <- catch22[match(rownames(x_main), catch22$participant_id), catch22_used]
+stopifnot(!anyNA(descriptors[catch22_used]))
+descriptor_name <- \(x) str_remove(x, "^[A-Za-z0-9]+_")
+groups <- c("Band power", "Spectral parameters", "Autocorrelation", "Local fluctuations", "Distribution", "Signal quality")
+descriptor_group <- \(x) coalesce(unname(catch22_groups[x]), c(Freqband = "Band power", Freqspec = "Spectral parameters", Quality = "Signal quality")[str_remove(x, "_.*")])
+stopifnot(all(descriptor_group(names(descriptors)) %in% groups))
+
+# The item of the structure each catch22 descriptor correlates most with
+item_overlap <- map(catch22_used, \(d) {
+  r <- cor(descriptors[[d]], x_main, use = "pairwise.complete.obs")[1, ]
+  tibble(feature = d, item = short_name(names(r)[which.max(abs(r))]), r = r[which.max(abs(r))])
+}) |>
+  bind_rows() |>
+  filter(abs(r) >= 0.90) |>
+  arrange(desc(abs(r)))
+
+# The scores, as in the Interpretation: each higher-order dimension, then its lower-order communities
+score_rows <- bind_rows(
+  transmute(higher_table, dimension, Score = sprintf("H%s: %s", dimension, Label), score, level = 1),
+  transmute(interpretation, dimension, Score = sprintf("%s: %s", community, Label), score, level = 2)
+) |>
+  arrange(match(dimension, unique(main_communities$dimension)), level)
+```
+
+`r if (nrow(item_overlap) > 0) paste0("Of the ", length(catch22_used), " catch22 descriptors used, ", nrow(item_overlap), " correlate with an item of the structure at |r| ≥ 0.90: ", combine(sprintf("%s with %s (%.2f)", descriptor_name(item_overlap$feature), item_overlap$item, item_overlap$r)), ". They are not complexity measures: this says what these items measure, rather than making the descriptors duplicates.") else paste0("None of the ", length(catch22_used), " catch22 descriptors used correlates with an item of the structure at |r| ≥ 0.90.")`
+
+```{r}
+#| label: fig-descriptors
+#| fig-cap: "Correlations (Pearson) of the network scores of the main structure (columns: each higher-order dimension, in bold, then its lower-order communities, with their numbers and labels) with descriptors of the signal that are not complexity indices (rows), grouped by what they describe, in the main condition and reference. The descriptors in lower case are catch22's, by their short names. Within each group, the descriptors are ordered by the similarity of their correlations with the scores (hierarchical clustering, average linkage, of the Euclidean distances between them, with the branches turned to follow their first principal component), so that descriptors with the same pattern are next to each other."
+#| fig-width: !expr 3 + 0.42 * nrow(score_rows)
+#| fig-height: !expr 1.4 + 0.2 * (ncol(descriptors))
+
+descriptor_r <- score_rows |>
+  mutate(r = map(score, \(s) enframe(cor(s, descriptors, use = "pairwise.complete.obs")[1, ], name = "feature", value = "r"))) |>
+  select(-score) |>
+  unnest(r)
+
+# The order of the descriptors in each group, by the similarity of their correlations with the scores
+profiles <- descriptor_r |>
+  select(feature, Score, r) |>
+  pivot_wider(names_from = Score, values_from = r) |>
+  column_to_rownames("feature") |>
+  as.matrix()
+order_group <- function(m) {
+  if (nrow(m) < 3) {
+    return(rownames(m))
+  }
+  tree <- reorder(as.dendrogram(hclust(dist(m), method = "average")), wts = prcomp(m)$x[, 1], agglo.FUN = mean)
+  rownames(m)[order.dendrogram(tree)]
+}
+descriptor_order <- unlist(map(groups, \(g) order_group(profiles[descriptor_group(rownames(profiles)) == g, , drop = FALSE])))
+
+descriptor_r |>
+  mutate(
+    Dimension = factor(paste0("H", dimension), levels = paste0("H", unique(main_communities$dimension))),
+    Score = fct_inorder(if_else(level == 1, paste0("**", Score, "**"), Score)), # The higher-order dimensions in bold
+    Group = factor(descriptor_group(feature), levels = groups),
+    Descriptor = factor(descriptor_name(feature), levels = rev(descriptor_name(descriptor_order)))
+  ) |>
+  ggplot(aes(x = Score, y = Descriptor, fill = r)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), size = 2.3) + # No leading zero
+  facet_grid(rows = vars(Group), cols = vars(Dimension), scales = "free", space = "free") +
+  scale_x_discrete(expand = c(0, 0)) +
+  scale_y_discrete(expand = c(0, 0)) +
+  scale_fill_gradient2(low = "#2196F3", mid = "white", high = "#F44336", limits = c(-1, 1)) +
+  labs(x = NULL, y = NULL) +
+  theme_modern() +
+  theme(
+    axis.text.x.bottom = ggtext::element_markdown(angle = 45, hjust = 1, size = 8), axis.text.y = element_text(size = 8), # theme_modern() sets axis.text.x.bottom
+    strip.text.y = element_text(angle = 0)
+  )
+```
+
+How much of each score do the spectral descriptors (absolute band power, the spectral parameters, `low_freq_power` and `median_freq`) and the time-domain ones (autocorrelation, local fluctuations and distribution) explain? The linear autocorrelation is the Fourier transform of the power spectrum, so the two sets overlap in principle, although their estimators and windows differ. The relative band powers are left out of the models, since they follow from the absolute ones, and so are the signal-quality features (see the [Interpretation](#interpretation) for these).
+
+```{r}
+#| label: tbl-descriptors
+#| tbl-cap: "Variance of the network score of each dimension and community of the main structure that the spectral descriptors, the time-domain descriptors and both explain (adjusted R² of linear models, complete cases), and the descriptor (but the signal-quality ones) that the score follows most (Pearson's r)."
+
+spectral_set <- c(spectral, "Catch22_low_freq_power", "Catch22_median_freq") # spectral: absolute band power and spectral parameters
+time_set <- names(catch22_groups)[catch22_groups %in% c("Autocorrelation", "Local fluctuations", "Distribution")]
+adjusted_r2 <- \(score, predictors) summary(lm(score ~ ., data = cbind(score = score, descriptors[predictors])))$adj.r.squared
+strongest <- function(score, columns) {
+  r <- cor(score, descriptors[columns], use = "pairwise.complete.obs")[1, ]
+  tibble(Strongest = descriptor_name(names(r)[which.max(abs(r))]), r = r[which.max(abs(r))])
+}
+descriptor_r2 <- score_rows |>
+  mutate(
+    Spectral = map_dbl(score, \(s) adjusted_r2(s, spectral_set)),
+    `Time domain` = map_dbl(score, \(s) adjusted_r2(s, time_set)),
+    Both = map_dbl(score, \(s) adjusted_r2(s, c(spectral_set, time_set))),
+    Added = Both - Spectral,
+    map(score, \(s) strongest(s, setdiff(names(descriptors), quality))) |> bind_rows()
+  )
+
+descriptor_r2 |>
+  transmute(Score, Spectral, `Time domain`, Both, `Strongest descriptor` = sprintf("%s (%.2f)", Strongest, r)) |>
+  knitr::kable(digits = 2)
+```
+
+```{r}
+#| label: descriptors-text
+
+# For the text: the scores by what the time-domain descriptors add to the spectral ones, those that follow one
+# descriptor almost exactly, and the least explained
+gains <- arrange(descriptor_r2, desc(Added))
+exact <- filter(descriptor_r2, abs(r) >= 0.95)
+least <- slice_min(descriptor_r2, Both, n = 1)
+score_name <- \(s) str_to_lower(str_remove(s, "^[H0-9]+: "))
+stopifnot( # The statements written below
+  str_detect(gains$Score[1], "Normality$"),
+  str_detect(least$Score, "Temporal asymmetry$")
+)
+```
+
+The `r length(time_set)` time-domain descriptors explain `r d <- median(descriptor_r2[["Time domain"]]) - median(descriptor_r2$Spectral); if (abs(d) < 0.05) "about as much" else if (d > 0) "more" else "less"` of the variance of the scores `r if (abs(d) < 0.05) "as" else "than"` the `r length(spectral_set)` spectral ones (median adjusted R² across the `r nrow(descriptor_r2)` scores: `r sprintf("%.2f", median(descriptor_r2[["Time domain"]]))` against `r sprintf("%.2f", median(descriptor_r2$Spectral))`; more for `r sum(descriptor_r2[["Time domain"]] > descriptor_r2$Spectral)` of them), and both together `r sprintf("%.2f", median(descriptor_r2$Both))`. What they add to the spectral descriptors is largest for `r combine(sprintf("%s (from %.2f to %.2f)", score_name(gains$Score[1:3]), gains$Spectral[1:3], gains$Both[1:3]))`. Normality is a property of the distribution of the values, which the power spectrum does not describe. Temporal asymmetry remains the least explained (both: `r sprintf("%.2f", least$Both)`).
+
+`r if (nrow(exact) > 0) paste0("Of the ", nrow(descriptor_r2), " scores, ", nrow(exact), " follow a single descriptor almost exactly (|r| ≥ 0.95): ", combine(sprintf("%s (%s, %.2f)", score_name(exact$Score), exact$Strongest, exact$r)), ".") else "No score follows a single descriptor at |r| ≥ 0.95."`
+
 ## Paper Figures {#paper-figures}
 
 The figures of the paper that come from this report are made and saved here, in `paper/figures/` (PDF and PNG), since the paper cannot compute them when it is rendered (the bootstraps take about an hour). They have no legends: the caption explains them in the paper. The numbers of the paper's Study 3 are saved with them ([Results](#paper-results)), so that the paper states the values of this report.
@@ -1441,6 +1692,11 @@ paper_nodes <- nodes |>
   mutate(centrality = abs(coalesce(index_loading, community_loading)), label = if_else(level == "index", nice_name(name), label))
 paper_edges <- arrange(edges, match(to, by_centrality))
 paper_layout <- create_layout(tidygraph::tbl_graph(paper_nodes, paper_edges, node_key = "name"), layout = "dendrogram", circular = TRUE)
+# The colours of the higher-order dimensions in the paper (the user's, 2026-12-13), by their labels, so that they
+# follow a renumbering; the other figures of this report keep dimension_colors
+paper_colors <- c(`Fast-activity diversity` = "#2196F3", Arrhythmicity = "#9C27B0", Smoothness = "#FF9800")
+paper_colors <- set_names(paper_colors[higher_table$Label], higher_table$dimension)
+stopifnot(!anyNA(paper_colors))
 # Sizes of the nodes of a level, for loadings of 0 to 1
 node_size <- \(level, range) scales::rescale(paper_layout$centrality[paper_layout$level == level], to = range, from = c(0, 1))
 
@@ -1472,7 +1728,7 @@ paper_tree <- ggraph(paper_layout) +
   ), size = 3.2) +
   scale_edge_colour_manual(values = sign_colors) +
   scale_edge_width_continuous(range = c(0.2, 3), limits = c(0, 1)) +
-  scale_fill_manual(values = dimension_colors) +
+  scale_fill_manual(values = paper_colors) +
   scale_alpha_continuous(range = c(0.1, 1), limits = c(0, 1)) +
   coord_fixed(xlim = c(-1.5, 1.5), ylim = c(-1.4, 1.45), clip = "off") + # Room for the labels
   theme_void() +
@@ -1488,7 +1744,7 @@ paper_legend <- ggplot(node_labels, aes(column, row)) +
   geom_point(aes(fill = dimension, size = row == 0), shape = 21, colour = "white") +
   geom_text(aes(label = key), colour = "white", fontface = "bold", size = 3.5) +
   geom_text(aes(x = column + 0.06, label = label, fontface = if_else(row == 0, "bold", "plain")), hjust = 0, size = 3.6) +
-  scale_fill_manual(values = dimension_colors) +
+  scale_fill_manual(values = paper_colors) +
   scale_size_manual(values = c(`TRUE` = 10, `FALSE` = 7.5)) +
   scale_y_reverse(expand = expansion(add = 0.6)) +
   coord_cartesian(xlim = c(0.9, max(node_labels$column) + 0.9), clip = "off") +
@@ -1556,6 +1812,9 @@ study3 <- list(
     frontal_ordinal_beta = marker_r(interpretation$score[[labelled("Frontal ordinal entropy")]])[["Freqband_RelPower_Beta"]],
     normality_amplitude = marker_r(interpretation$score[[labelled("Normality")]])[["Quality_AmplitudeVariability"]]
   ),
+  # Randomness against structure (the Introduction of the paper): CJS against permutation entropy (r, and the median of
+  # permutation entropy, in each condition, reference and region)
+  randomness = cjs,
   # Invariance and sensitivity
   invariance = invariance_table,
   # Higher-order dimension of each item in each structure (the main one, the other conditions and references, all participants)

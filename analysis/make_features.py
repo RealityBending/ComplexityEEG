@@ -28,6 +28,7 @@ Example (from the repository root):
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -41,6 +42,7 @@ import mne
 import neurokit2 as nk
 import numpy as np
 import pandas as pd
+import scipy.signal
 import scipy.spatial.distance
 from autoreject import AutoReject
 from joblib import Parallel, delayed
@@ -206,7 +208,7 @@ PARAMS = {
     # calibration sample were computed: AvEn, CoSiEn, DT and SlopEn were medium, CD, CREn, DiffEn and FSI long, and
     # the short tolerance 0.67. Fuzzy entropy and RCMSEn (2026-11-25), added after the calibration data were in, are
     # in the tiers the same rules give them (FuzzyEn medium, RCMSEn short), FuzzyEn with n = 2 and the width estimated
-    # at 8 s (rule 3b): 45, 23 and 10 indices
+    # at 8 s (rule 3b). Barnett's fLZc and Schartner's LZs are short (convergence from 1 s, as LZC): 47, 23 and 10 indices
     "tier_indices": {
         "short": {
             "length": 2,
@@ -214,10 +216,10 @@ PARAMS = {
             "tolerance": 0.68,
             "indices": [
                 "AttEn", "AvEn", "BubbEn", "CJS", "CoSiEn", "DFA", "DT", "FC", "FI", "HFD", "Hjorth",
-                "HjorthMobility", "Hurst", "IncrEn", "KFD", "LL", "LLE", "LZC", "MFDFA_Mean", "MFDFA_Peak", "MIG",
-                "MSWPEn", "NCCE", "NLD", "PFD", "PLZC", "PSDFD", "PermEn", "PhasEn", "RCMSEn", "RQAE_Determinism",
-                "RQAE_DiagRec", "RQAE_Divergence", "RQAE_L", "RQAE_Laminarity", "RQAE_TrappingTime", "RQAE_W", "RR",
-                "RangEn", "RatEn", "SDA", "SFD", "SVDEn", "SlopEn", "WPEn",
+                "HjorthMobility", "Hurst", "IncrEn", "KFD", "LL", "LLE", "LZC", "LZs", "MFDFA_Mean", "MFDFA_Peak",
+                "MIG", "MSWPEn", "NCCE", "NLD", "PFD", "PLZC", "PSDFD", "PermEn", "PhasEn", "RCMSEn",
+                "RQAE_Determinism", "RQAE_DiagRec", "RQAE_Divergence", "RQAE_L", "RQAE_Laminarity",
+                "RQAE_TrappingTime", "RQAE_W", "RR", "RangEn", "RatEn", "SDA", "SFD", "SVDEn", "SlopEn", "WPEn", "fLZc",
             ],
         },
         "medium": {
@@ -243,6 +245,10 @@ PARAMS = {
             ],
         },
     },
+    # The catch22 time-series descriptors (catch22_features()), external markers of the structure: in the windows of
+    # the medium tier (8 s), where the descriptors of the distribution and the autocorrelation are estimated on enough
+    # samples (2,000) and a 3-min recording still gives about 22 windows
+    "catch22": {"window_length": 8},
 }
 
 # Type of each complexity index (NeuroKit2's families), the prefix of its column (<Type>_<index>[_<output>]), as
@@ -257,7 +263,8 @@ INDEX_TYPES = {
     **dict.fromkeys(["FI", "FSI", "MIG", "FC"], "Information"),
     **dict.fromkeys(["CD", "HFD", "KFD", "PFD", "DFA", "MFDFA", "Hurst", "SDA", "PSDFD", "NLD", "LL", "SFD"], "Fractal"),
     **dict.fromkeys(
-        ["LZC", "Hjorth", "HjorthMobility", "LLE", "RQAE", "PLZC", "CJS", "RR", "DT", "Trev", "UDB", "RotAsym"],
+        ["LZC", "Hjorth", "HjorthMobility", "LLE", "RQAE", "PLZC", "CJS", "RR", "DT", "Trev", "UDB", "RotAsym", "fLZc",
+         "LZs"],
         "Complexity",
     ),
 }
@@ -1203,12 +1210,81 @@ def complexity_rcmse(epochs):
     return complexity_in_windows(epochs, dict.fromkeys(PARAMS["by_length"]["lengths"], []), indices=indices)
 
 
+# The references of lz_shuffle_reference(), by (n, k). A plain dictionary rather than functools.lru_cache, whose
+# wrapper joblib's workers cannot unpickle when make_features.py runs as a script (the combine failed so)
+LZ_SHUFFLE_REFERENCES = {}
+
+
+def lz_shuffle_reference(n, k):
+    """Mean number of LZ76 words of shuffled copies of a binary sequence of n symbols with k 1s: any
+    shuffle of such a sequence is a random arrangement of its k 1s, so that the reference of
+    NeuroKit2's complexity_lempelziv(normalize="shuffle") only depends on n and k. Computed once for
+    each (n, k), with NeuroKit2's number of copies and a seed of (n, k), and reused across windows,
+    channels and references, which makes LZs about as fast as LZC (NeuroKit2 shuffles each window
+    anew: 25-400 copies per window, 40-100 ms). In 108 EEG windows of 2-16 s, LZs with this
+    reference and with NeuroKit2's shuffle agree within the noise of the shuffles (rho = 0.998-0.999,
+    largest difference 0.003)."""
+    if (n, k) not in LZ_SHUFFLE_REFERENCES:
+        rng = np.random.default_rng([n, k])
+        sequence = np.zeros(n, dtype=int)
+        sequence[:k] = 1
+        n_random = max(10, math.ceil(100_000 / n))  # NeuroKit2's default
+        words = [nk.complexity_lempelziv(rng.permutation(sequence), symbolize=None, normalize=None)[0] for _ in range(n_random)]
+        LZ_SHUFFLE_REFERENCES[(n, k)] = float(np.mean(words))
+    return LZ_SHUFFLE_REFERENCES[(n, k)]
+
+
+def lz_envelope(signal):
+    """LZs (Schartner et al., 2015, 2017): the LZ76 complexity of the amplitude envelope (the modulus
+    of the analytic signal of the window) binarized at its mean, normalized by shuffled copies of
+    the binarized sequence (lz_shuffle_reference())."""
+    envelope = np.abs(scipy.signal.hilbert(signal))
+    symbols = (envelope > envelope.mean()).astype(int)  # as NeuroKit2's symbolize="mean"
+    words = nk.complexity_lempelziv(symbols, symbolize=None, normalize=None)[0]
+    return words / lz_shuffle_reference(len(symbols), int(symbols.sum()))
+
+
+def lz_indices():
+    """The Lempel-Ziv complexities of consciousness science, in the format of complexity_indices():
+    Barnett's fLZc (the signal binarized at its median, normalized by the mean number of words of
+    random sequences of the same length; at a fixed length, LZC at the median times a constant) and
+    Schartner's LZs (lz_envelope()). Keep one index per line."""
+    others = {
+        "fLZc": lambda x: nk.complexity_lempelziv(x, symbolize="median", normalize="random")[0],  # as Barnett's fLZc
+        "LZs": lambda x: lz_envelope(x),  # amplitude envelope binarized at its mean, normalized by shuffled copies
+    }
+    return {}, {}, others, {}, {}, {}
+
+
+def complexity_lz(epochs):
+    """fLZc and LZs (lz_indices()) in the windows of complexity_by_length() (its lengths, the channels
+    of the 10-20 system). Epoch-level, with the columns of complexity_by_length()
+    (Length_fLZc_<length>s, Length_LZs_<length>s). A function of its own, so that the cached indices
+    are not computed again."""
+    return complexity_in_windows(epochs, dict.fromkeys(PARAMS["by_length"]["lengths"], []), indices=lz_indices())
+
+
+def tier_lz(epochs):
+    """fLZc and LZs at the length of their tier (PARAMS["tier_indices"]), in all channels, as the tier
+    functions compute them (complexity_tier()), with their columns (Complexity_fLZc, Complexity_LZs;
+    the number of windows is that of the tier functions). A function of its own, so that the other
+    indices of the tiers are not computed again."""
+    names = set(lz_indices()[2])
+    out = []
+    for tier, settings in PARAMS["tier_indices"].items():
+        selected = [name for name in settings["indices"] if name in names]
+        if selected:
+            values = complexity_tier(epochs, tier, indices=selected)
+            out.append(values.drop(columns=f"QC_TierWindows_{settings['length']}s"))
+    return pd.concat(out, axis=1) if out else pd.DataFrame(index=pd.Index(epochs.ch_names, name="channel"))
+
+
 def selected_indices(names):
-    """The indices of complexity_indices(), added_indices() and fuzzy_rcmse_indices() whose names
-    are in `names`, in their format. For the functions with several outputs (RQA, MFDFA),
+    """The indices of complexity_indices(), added_indices(), fuzzy_rcmse_indices() and lz_indices()
+    whose names are in `names`, in their format. For the functions with several outputs (RQA, MFDFA),
     <function>_<output> selects that output, and the function is called once for all the selected ones."""
     selected = []
-    for k, parts in enumerate(zip(complexity_indices(), added_indices(), fuzzy_rcmse_indices())):
+    for k, parts in enumerate(zip(complexity_indices(), added_indices(), fuzzy_rcmse_indices(), lz_indices())):
         merged = {key: value for part in parts for key, value in part.items()}
         if k == 5:  # outputs of each function: those of all, selected
             merged = {f: [o for part in parts for o in part.get(f, []) if f"{f}_{o}" in names] for f in merged}
@@ -1223,17 +1299,17 @@ def selected_indices(names):
     return tuple(selected)
 
 
-def complexity_tier(epochs, tier):
-    """The complexity indices of a tier (PARAMS["tier_indices"]), in all the windows of its length
-    and all channels, with its dimension and tolerance. Channel-level: the median across windows,
-    in columns <Type>_<index>[_<output>] (INDEX_TYPES), and the number of windows
-    (QC_TierWindows_<length>s)."""
+def complexity_tier(epochs, tier, indices=None):
+    """The complexity indices of a tier (PARAMS["tier_indices"]; or those of `indices`), in all the
+    windows of its length and all channels, with its dimension and tolerance. Channel-level: the
+    median across windows, in columns <Type>_<index>[_<output>] (INDEX_TYPES), and the number of
+    windows (QC_TierWindows_<length>s)."""
     settings = PARAMS["tier_indices"][tier]
     length = settings["length"]
     windows = complexity_in_windows(
         epochs,
         {length: [(settings["dimension"], settings["tolerance"])]},
-        indices=selected_indices(settings["indices"]),
+        indices=selected_indices(indices or settings["indices"]),
         all_channels=True,
     )
     # Reindexed on the channels, so that a recording without a window of this length has its channels
@@ -1321,8 +1397,34 @@ def embedding_features(epochs):
     return pd.concat([out, fnn, apen], axis=1)
 
 
-FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_features, embedding_by_length, embedding_tiers, tier_short, tier_medium, tier_long]
-EPOCH_FEATURES = [complexity_by_length, complexity_tiers, complexity_added, complexity_long_tier, complexity_fuzzy, complexity_rcmse]
+def catch22_features(epochs):
+    """The catch22 time-series descriptors (Lubba et al., 2019, with pycatch22), as external markers of the structure
+    of the complexity indices (3_structure.qmd): 22 features selected from the more than 7,000 of hctsa (Fulcher et
+    al., 2013) for their accuracy across time-series classification tasks and their low redundancy. They describe the
+    distribution of the values, the autocorrelation, the spectrum, motifs and fluctuations; a few are close to
+    complexity indices (e.g., entropy_pairs, an entropy of three-letter motifs; dfa; trev).
+
+    In each window of PARAMS["catch22"]["window_length"] (consecutive clean epochs, standardized, as the complexity
+    indices), in all channels; medians across windows (Catch22_<catch22's short name>, QC_Catch22Windows). The time
+    scales (e.g., acf_timescale, stretch_high) are in samples. About 4 ms per 8-s window and channel."""
+    import pycatch22  # Only needed here, so that the other functions run without it
+
+    data = epochs.get_data()  # (n_epochs, n_channels, n_times)
+    starts, n = window_starts(epochs, PARAMS["catch22"]["window_length"])
+    names = pycatch22.catch22_all(np.sin(np.arange(100)), catch24=False, short_names=True)["short_names"]
+    values = np.full((len(starts), data.shape[1], len(names)), np.nan)
+    for i, s in enumerate(starts):
+        for j, x in enumerate(window(data, s, n)):
+            values[i, j] = pycatch22.catch22_all(x, catch24=False)["values"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # The median of a channel without windows
+        out = pd.DataFrame(np.nanmedian(values, axis=0), index=pd.Index(epochs.ch_names, name="channel"), columns=[f"Catch22_{name}" for name in names])
+    out["QC_Catch22Windows"] = len(starts)
+    return out
+
+
+FEATURES = [band_power, spectral_parameters, signal_quality, delay_curve, embedding_features, embedding_by_length, embedding_tiers, tier_short, tier_medium, tier_long, tier_lz, catch22_features]
+EPOCH_FEATURES = [complexity_by_length, complexity_tiers, complexity_added, complexity_long_tier, complexity_fuzzy, complexity_rcmse, complexity_lz]
 
 
 # =============================================================================

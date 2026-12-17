@@ -1,89 +1,59 @@
-# TODO: Studies 1, 2 and 4
+# TODO
 
-Written on 2026-11-24, to pick up the work with a new agent. Read first: the Framing and the 2026-11-24 section of [AGENTS.md](AGENTS.md), and [analysis/rules.md](analysis/rules.md). Remove an item once it is done (and record what was done in `AGENTS.md`, as usual).
+What is left, to pick up the work with a new agent (rewritten on 2026-12-13). Read first: the Framing and the dated sections of [AGENTS.md](AGENTS.md), and [analysis/rules.md](analysis/rules.md). Remove an item once it is done, and record what was done in `AGENTS.md`, as usual.
 
-## State on 2026-11-24
+## State on 2026-12-13
 
-- **Data.** The calibration sample (the first 108 participants, 432 recordings, none failed or excluded) is in `data/features/ds005385/` (pulled on 2026-11-24). The value of each window stays on the cluster; `features_windows.csv.gz` has the summaries the reports need.
-- **Tiers.** The rules of `rules.md` (applied by [analysis/tiers.R](analysis/tiers.R)) give: short, 2 s, *m* = 4, 0.68 SD, 44 indices; medium, 8 s, *m* = 4, 0.51 SD, 22; long, 16 s, *m* = 5, 0.60 SD, 10. The delay is 7 samples (28 ms) in all three. `PARAMS["tier_indices"]` of `make_features.py` has these tiers. The local `params.json` and the tier features of the 108 (`tier_short()`, `tier_medium()`, `tier_long()`, in all channels) still have the old tiers (40, 22 and 14 indices), on purpose: `3_structure.qmd` reads the tiers from `params.json`.
-- **Rendered on the 108** (evening of 2026-11-24): `1_parameters.html`, `2_location.html` and `paper/manuscript.pdf`. `3_structure.qmd` was still rendering.
-- **Not committed:** the changes of 2026-11-24 (13 files, among them the fixes of `make_features.py` that are already on the cluster, and the new `analysis/tiers.R`). Commit only when the user asks.
+- **Computing is done.** No job of the project is running or waiting on Artemis, and every run is pulled. The reports read these runs in `data/features/`:
 
-## Study 1: parameters and tiers
+  | Directory | What it holds | Used by |
+  |---|---|---|
+  | `ds005385` | Calibration sample (108 participants, 432 recordings): spectral, signal-quality and embedding features, parameters and indices by length | Studies 1, 2, 4 |
+  | `ds005385_fuzzy` | FuzzyEn and RCMSEn by length (108) | Studies 1, 2, 4 |
+  | `ds005385_lz_lengths` | fLZc and LZs by length (108) | Studies 1, 2, 4 |
+  | `ds005385_tiers` | Tier features of the 108, all channels | Studies 2, 3 (rule 7), 4 |
+  | `ds005385_study3` | All features of the 608 participants (2,432 recordings) | Studies 3, 4 |
+  | `ds005385_lz_tiers` | fLZc and LZs at their tier (608) | Studies 2, 3, 4 |
+  | `ds005385_catch22` | The 22 catch22 descriptors, in 8-s windows (608; 16 used) | Study 3 (*Time-series descriptors*) |
+  | `ds005486`, `ds005486_lz_lengths`, `ds005486_lz_tiers` | PREDICT (300 recordings; sub-020 day 0 excluded) | Study 4 |
 
-1. **Make the tiers the recommendation.** Done on 2026-11-25 and 2026-11-26 (the interpretation of *Window length > Indices* in `1_parameters.qmd` now follows the rule of the tiers for all 78 indices, with the groups computed; the user's decision, 2026-11-26).
-2. **Write up Study 1 in the paper.**
-   - The Discussion of Study 1: drafted on 2026-11-25 (overview and tiers, delay, dimension, tolerance and fuzzy width, window length, limits); what it left out of the outline is in a comment after it. To be read by the user.
-   - The references: done (KLEn and SFD added on 2026-11-26 without a DOI, checked on Math-Net.Ru and arXiv, the user's go-ahead).
-   - `tbl-windows`: all 78 indices since 2026-11-26 (the user's decision); the list of the indices that still change after 6 s is computed (10% or more).
-   - The Introduction and the abstract cover the whole paper: they can wait for Study 3.
-3. **Possible analyses, only if the user wants them** (not planned):
-   - The direct test that fixing the parameters makes no difference: indices in 8-s windows with a delay of 5, 7 and 9 samples, and with each channel's own optimum; do they rank the participants the same way? It needs new features (a new function, run on the cluster).
-   - Short (1–2 s) vs. long (8–16 s) windows as two aspects of EEG complexity (AGENTS.md, *Planned: short vs. long windows*).
+- **Reports.** All four were re-rendered on 2026-12-13, with Study 4 and the catch22 descriptors in the flowchart (`workflow.dot`). Render `3_structure.qmd`, then `4_replication.qmd`, then the paper: the first two save the paper's numbers and figures of Studies 3 and 4 in `paper/figures/`.
+- **Paper.** All four studies are drafted; the PDF was rendered on 2026-12-13, with the new colours of the structure figure.
+- **Not committed:** everything since commit 7baaab4 (2026-11-30). Commit only when the user asks.
 
-## Study 1: adding FuzzyEn and RCMSEn (planned 2026-11-25)
+## Paper
 
-Fuzzy entropy (FuzzyEn) and refined composite multiscale entropy (RCMSEn) are popular indices that were left out on 2026-11-03, only for their cost (`indices.md`, *Not included*: 111 and 146 ms per 8-s window). The cost argument no longer holds: the indices by length now take *m* = 4 only and one tolerance, so FuzzyEn costs a quarter of what was estimated then. They are added to the calibration sample after its data are in, so the paper says so; the rules of `rules.md` are applied to them unchanged, and any new rule (FuzzyEn's tolerance) is written in `rules.md`, with its date, before FuzzyEn is computed on the 108.
+1. **To be read by the user:** the Introduction (drafted 2026-11-29), the Discussions of Studies 1–4, and Study 4 as a whole.
+2. **Still to write:**
+   - The General Discussion and its table of recommendations (the outline is in the comment under its heading). The table should give the parameters of each tier, the scalp locations (whole scalp or the 13 regional indices), the reference, and the recommended indices (the minimal set and the full map of rule 13), with its values computed from the data, as in `fig-tiers`.
+   - The abstract (`TODO` in the YAML header).
+3. **To confirm with the user:** the reading of the families. With fLZc and LZs, the aperiodic family splits in two with all 608 participants (AGENTS.md, 2026-12-12). The families are therefore described on the four structures of the structure sample, while the other two families still hold in all five. This is Claude's reading, in `3_structure.qmd` (*Higher order*), the paper's Study 3, rule 12 of `rules.md` and `4_replication.qmd`.
+4. **The time-series descriptors** (`3_structure.qmd`, *Time-series descriptors*, 2026-12-13): to be read by the user, and to decide whether they go into the paper. The descriptors are grouped by what they describe, with 16 of catch22's (its six complexity measures dropped as circular). The time-domain descriptors explain about as much of the scores as the spectral ones (median adjusted R² 0.88 against 0.86; both 0.93), and more for normality. Four scores follow one descriptor at |r| ≥ 0.95. Half of the 16 catch22 descriptors also correlate with an item of the structure at |r| ≥ 0.90 (e.g., `high_fluctuation` with RatEn, 0.99).
+5. **Study 4:** the user's reading of its results. 18 of the 23 tests replicate. With the CSD, the partition into communities does not replicate, while the recommended indices do.
 
-**Exploratory check (2026-11-25, pilot).** 20 local recordings (the 10 pilot participants, eyes closed and open, before the battery), CSD and linked mastoids, the 19 channels, all 2- and 8-s windows, delay 7, *m* = 4; FuzzyEn and FuzzyApEn (NeuroKit2's definitions) at 34 widths *w* (the distance at which the membership is 1/e, i.e., NeuroKit2's *r* = *w*^n) and n = 1, 2, 3, computed from per-row histograms of the distances (bins of 0.002 SD; within 1e-4 of NeuroKit2 at the relevant widths). The script was in the session's scratchpad (`fuzzy_check.py`, `fuzzy_analyse.py`), not in the repository.
-- FuzzyApEn has a clear maximum over the width in every channel (none at the edge of the grid), as approximate entropy does, the same in both conditions and references (within 0.015 SD), tight (5–95% of the channels within about ±15%), and falling with the length: with n = 2, 0.35 SD at 2 s and 0.25 SD at 8 s (NeuroKit2's *r* = 0.125 and 0.064); n = 1, 0.20 and 0.14; n = 3, 0.40 and 0.29. The usual setting of Chen et al. (n = 2, *r* = 0.2, i.e., *w* = 0.45 SD) is wider than the optimum; NeuroKit2's default (n = 1, *r* = 0.2 SD) is the optimum at 2 s and wider at 8 s.
-- FuzzyEn orders the signals (channels × recordings) almost the same within a wide range of widths: ρ ≥ 0.95 with its value at the optimum from 0.13 to 0.65 SD at 2 s (n = 2; 0.07–0.94 SD at 8 s), 0.92–0.99 at half or twice the optimum, and 0.97–1.00 at the usual settings.
-- With each n at its optimum, n makes no difference: ρ = 0.98–1.00 between n = 1, 2 and 3 (channels × recordings; 0.97–1.00 between recordings, averaged across channels).
-- FuzzyEn (n = 2) against sample entropy (at the tolerance of its length): ρ = 0.96–0.97 across channels × recordings, 0.89–0.94 between recordings: close, not the same (FuzzyEn removes the mean of each vector).
-- No sign that FuzzyEn needs shorter windows than sample entropy with a matched tolerance: 2 s against 8 s, ρ = 0.95 for both (channels × recordings), and split-half reliability at 2 s 0.98 and 0.99 (only against 8 s, in 10 participants: the rule on the 108 decides).
+## Data
 
-**Decided (the user's, 2026-11-25):** FuzzyEn's width is estimated (rule 3b of `rules.md`, written that day), *n* = 2 is fixed, and *n* = 1 and 3 are computed to show that the choice does not matter; RCMSEn has the settings of MSEn (scales 1–20, *m* = 2, 0.2 SD of the window, NaN when a scale is undefined), without a rescaled version, and NeuroKit2 was not made faster first. Implemented in `make_features.py` (`complexity_fuzzy()`, `complexity_rcmse()`; AGENTS.md, 2026-11-25), and documented in `indices.md` and `workflow.dot`.
+- **A short recording in the main condition.** sub-230, eyes closed, before the battery (structure sample) lasts 56 s, against 177–180 s for 99.8% of the recordings. It has 28 epochs, 10.7% rejected, so the exclusion rule (more than 50% rejected) keeps it; it has 25, 6 and 2 windows at 2, 8 and 16 s (channel median). Is it kept? sub-166, eyes open, after the battery (169 s) is the only other recording below 170 s. Found on 2026-12-13, not decided.
 
-**Run and pulled (2026-11-25).** `ds005385_fuzzy` on Artemis (preprocessing 11839328, pass 11839329, combine 11839330, summary 11839331; all completed, 432 recordings, none failed), pulled into `data/features/ds005385_fuzzy/` (`params.json` equal to `PARAMS`; the windows are those of the main run, the same numbers in every row of `features_windows.csv.gz`; 15 recordings have slightly different clean epochs, preprocessed again on other nodes). Rule 3b: the widths of the 108 are within 0.04 SD of the pilot's (largest at 1 s, *n* = 2: 0.44 against 0.40), so FuzzyEn was not computed again. `1_parameters.qmd` joins the two directories (FuzzyEn with *n* = 2 renamed `Length_FuzzyEn_m4_<L>s`; *n* = 1 and 3 stay `FuzzyEn_n1`, `FuzzyEn_n3`), has the section *Width of fuzzy entropy* (`fig-fuzzy-curves`, `fig-fuzzy-widths`, `tbl-fuzzy-widths`, `tbl-fuzzy-exponent`, a callout), and both indices in *Window length > Indices* (figures, undefined windows) and *Tiers* (a paragraph). Results: FuzzyEn (*n* = 2) has converged from 4 s (lower bound 0.88 at 2 s, 0.96 at 4 s), as sample entropy, so it is in the medium tier (8 s, width 0.26 SD); RCMSEn from 2 s (MSEn: 4 s), short tier; the exponent does not matter (ρ = 0.97–1.00 across participants between *n* = 1, 2 and 3), and FuzzyEn is close to sample entropy (ρ = 0.95–0.99).
+## Possible analyses (only if the user wants them; not planned)
 
-The paper (Study 1: Method *Width of Fuzzy Entropy* and the two indices in *Window Length*; Results *Width of Fuzzy Entropy*, a sentence on their convergence, `tbl-tiers`; Study 2 through the tiers; Chen et al., 2007 and Wu et al., 2014 added to `bibliography.bib`, checked on Crossref) and `2_location.qmd` join `ds005385_fuzzy` too (2026-11-25). They are not in the paper's `tbl-windows` (like the 21 indices added on 2026-11-05).
+- The direct test that fixing the parameters makes no difference: indices in 8-s windows with a delay of 5, 7 and 9 samples, and with each channel's own optimum; do they rank the participants the same way? It needs a new feature function, run on the cluster.
+- Short (1–2 s) vs. long (8–16 s) windows as two aspects of EEG complexity (AGENTS.md, *Planned: short vs. long windows*).
+- What the structure holds beyond the power spectrum: the structure of the residuals after the spectral features, or that of phase-randomized surrogates (`3_structure.qmd`, *Interpretation*).
+- An EGA with the channels as items (Study 2).
+- Report the `hierEGA()` bug to the EGAnet maintainers (AGENTS.md, 2026-11-28; the user's call).
 
-**Launched on 2026-11-25** (`ds005385_tiers`, see AGENTS.md; done and pulled on 2026-11-26, and joined in `2_location.qmd` and, not yet rendered, `3_structure.qmd`). What was planned: the tier functions of the 108 are recomputed with the new tiers and the two indices (needed anyway before Study 3, *Before Study 3*): `PARAMS["tier_indices"]` with FuzzyEn in the medium tier and RCMSEn in the short tier, FuzzyEn's width at 8 s from the 108 (0.26 SD with *n* = 2, rule 3b) in a new `PARAMS` key that `tier_medium()` reads (the indices by length keep the pilot's widths), and the index named so that `selected_indices()` finds it (the output `n2` of `FuzzyEn`). Then `index_settings` and `index_types` of `3_structure.qmd` (FuzzyEn: delay, dimension, width, exponent; RCMSEn: scales, dimension, tolerance). The caches of `ds005385_fuzzy` can be copied into `ds005385_audit/recordings/` if one directory is wanted.
+## Housekeeping
 
-## Study 2: scalp locations and references
-
-**Done on 2026-11-26** (AGENTS.md, 2026-11-26): `ds005385_tiers` pulled, and rules 6 and 7 implemented in `2_location.qmd` (sections *Whole-scalp or regional values* and *References*, on the tier features in the 63 channels; functions in `tiers.R`, figures in `figures.R`). By rule 6 as written, the mastoid values are interchangeable with the CSD values for 4 of the 78 indices (BubbEn, PhasEn, HFD, PLZC; most of the others fail on the agreement alone). Rule 6 is kept as written, but a flag on the agreement alone is no longer read as "CSD only" (the user's decision, 2026-11-26; `rules.md`): the mastoids are as reliable and as (in)sensitive to signal quality, so they measure something else, not worse; the 21 indices that fail the reliability or quality criterion are the ones not recommended with them. The message about the reference is outlined in the comment of the paper's Study 2 Discussion. Rule 7's threshold was changed from 0.80 to 0.50 on 2026-11-26 (the user's decision, after seeing that 0.80 made 70 indices regional, including those whose channels all correlate positively; `rules.md`): 13 indices are regional (UDB, Trev, CREn, IncrEn, RotAsym, CWPEn, WPEn, MFDFA_Fluctuation, RCMSEn, MSEn, PermEn, CJS, CPEn), so Study 3 would have 91 items. Left:
-
-1. **The paper's Study 2:** its Method and Results have rules 6 and 7 since 2026-11-26 (`fig-disattenuated`, `fig-references`; the rule 7 change and the reading of rule 6 reported as decided after the data), and its Discussion was drafted on 2026-11-26 from the outline in its comment (reference and scalp uniformity, what vs. how well, the structure left to Study 3, practice, limits), with inline values. To be read by the user.
-2. **`3_structure.qmd`:** done on 2026-11-26 and 2026-11-27 (AGENTS.md): the tier features of `ds005385_tiers`, and the frontal and posterior items of the 13 regional indices (rule 7, on the calibration sample), with both references; 96 items, 88 after the redundancy step; rendered on the 108.
-3. **Possibly** an EGA with the channels as items (not planned).
-
-## Study 4: replication on PREDICT (set up on 2026-11-29)
-
-The user's request: a short Study 4 that replicates the main findings on an independent open dataset. The user chose PREDICT ([ds005486](https://openneuro.org/datasets/ds005486)); details of the dataset and the code are in `AGENTS.md` (2026-11-29), and the rules in `rules.md` (*Study 4*, rules 8–12). Steps:
-
-1. **The rules:** confirmed by the user on 2026-11-29. These include:
-   - day 2 as the retest;
-   - 180 s of the rest;
-   - the benchmark of the structure: 100 subsamples of the structure sample of PREDICT's size.
-2. **The run** (launched on 2026-11-29: preprocessing 11862516, passes 11862517–11862522, combine 11862523, summary 11862524; check with `./hpc progress`, then pull with `./hpc pull ds005486`) (about 6 h of CPU per recording, from the calibration runs, so about 1,900 CPU-hours for 301 recordings; overnight on `general`, one recording per 1-CPU task). The preprocessing pass has 10 GB per CPU for the 25-kHz files (6.7 GB at peak in the test of sub-001, day 0, job 11862500, whose caches the run reuses); the combine has 4 × 24G, as for the 432 calibration recordings. The tier functions are not the stage-1 ones: `embedding_tiers`, `complexity_tiers` and `complexity_long_tier` are not needed.
-   ```
-   CEEG_SHARDS=301 CEEG_CPUS=1 CEEG_MEM_PER_CPU=10G CEEG_COMBINE_MEM_PER_CPU=24G CEEG_OUT=data/features/ds005486 bash analysis/server/hpc passes 'complexity_by_length:4G' 'embedding_by_length complexity_added:4G' 'complexity_fuzzy complexity_rcmse:4G' 'tier_short:4G' 'tier_medium tier_long:4G' 'band_power spectral_parameters signal_quality delay_curve embedding_features:4G' -- --dataset ds005486 --session ses-00 ses-02
-   ```
-   Then `./hpc pull ds005486` (which brings `features_windows.csv.gz`, not the epoch-level file).
-
-   **Done on 2026-11-30, except for two recordings and the summary.** sub-054 and sub-055 (day 0) failed because their headers name other files, and the summary failed on the missing 24-s Katz column. Both are fixed (`AGENTS.md`, 2026-11-30). The two recordings were resubmitted alone (jobs 11865145–11865158), followed by a combine of all 301 recordings (11865159) and the summary (11865160).
-
-   **Finished and pulled on 2026-11-30** into `data/features/ds005486/`: 300 recordings (sub-020 day 0 excluded). There are 156 day-0 and 144 day-2 recordings, but **141 participants have both**: sub-014, sub-015 and sub-020 have day 2 only. So the test–retest of rules 8–11 has 141 participants. Details are in `AGENTS.md` (2026-11-30).
-3. **`analysis/4_replication.qmd`**: **drafted and rendered on 2026-11-30**; 18 of the 23 tests with a yes-or-no criterion replicate (results and the readings to confirm in `AGENTS.md`, 2026-11-30). The readings Claude chose where the rules were not explicit were confirmed by the user the same day (`rules.md`, under rule 12). Still to do: the user's reading of the results; Study 4 in `workflow.dot` (the report has no workflow figure yet). As planned, it is a short report applying rules 8–12 with the functions of `tiers.R` and `3_structure.qmd` (a few of the latter repeated, not moved to a shared file, so that its caches stay valid). Reading PREDICT:
-   - the task `rest` is the eyes closed;
-   - `ses-00` stands for `pre` and `ses-02` for `post` (the `acquisition` of `tiers.R`);
-   - the session is read as "00"/"02" or 0/2 depending on the reader.
-   The comparisons need Study 3's items, communities and solutions, from `paper/figures/structure.rds` or a file saved by `3_structure.qmd`.
-4. **The paper's Study 4:** drafted on 2026-11-30, to be read by the user. It has the Method, the Results (in the user's order: the structure and the recommended indices first, then the parameters), `fig-replication`, `tbl-replication` and a Discussion, plus PREDICT in *Dataset* and *Preprocessing* and a sentence in the Introduction. The PREDICT references were checked on Crossref. The recommended indices are chosen in Study 3 (rule 13) and tested in Study 4 (rule 14), both added after the results of rules 8–12 were seen (`AGENTS.md`, 2026-11-30). Still to do: the General Discussion and its table of recommendations, which should name the minimal set and the full map.
+- `workflow.dot`: the raw length in the frame of each recording ("183–294 s, median 186 s") is that of the 40 pilot recordings. `qc.csv` only records the length after cropping (`duration`), so updating it needs the raw lengths (e.g., from the BIDS sidecars).
+- Keep `data/ds005385` (the 10 pilot participants) until the user says that the pipeline is final.
 
 ## Conventions
 
-- The figures of the paper are built in [analysis/figures.R](analysis/figures.R) and are also shown in a report (no figure for the paper only).
-- Numbers in the prose are inline values computed from the features. After a change, re-render the report and the paper, and check that the prose (directions, comparisons, indices named by hand) still matches. `1_parameters.qmd` takes about 7 min to render, `2_location.qmd` about 1 min; Quarto can exit with an error at cleanup on Dropbox while the HTML is complete (check the log for R errors).
-- `features.csv` is 778 MB with 1,461 columns: read only the columns needed (`data.table::fread(select = )`), and select before pivoting.
-- The rules of `rules.md` are not tuned on the calibration data; a change after the data are in is reported as such, with the result of the original rule.
-
-## Before Study 3 (not part of Studies 1 and 2)
-
-- **The Study 3 run is done and pulled** (2026-11-28; `data/features/ds005385_study3/`: 2,432 recordings of 608 participants, none failed or excluded; the 108's tier values identical to `ds005385_tiers`; sub-441 eyes closed post has no 16-s window, so its 10 long-tier indices are missing; details in AGENTS.md). The file is 1.06 GB: read only the columns needed.
-- **Done on 2026-11-28: `3_structure.qmd` on the 500** (main) and the 608 (section *Sensitivity analysis*), with rule 7 on the calibration sample; rendered (AGENTS.md, 2026-11-28, for the results and the fix of an EGAnet bug that made the bootstrap fail). Next: read the structure (17 lower-order communities and 3 higher-order dimensions with the eyes closed and the CSD; with the 608, 20 and 5, agreement 0.81 and 0.44), name the communities (the tree and the external markers still number them), and decide what the low higher-order stability (frequency 0.25) and the many different loadings of the invariance (31–34 of 87 with 500 participants) mean for the recommendations; then the paper's Study 3 (what is fixed beforehand is in a comment there). Optional: report the `hierEGA()` bug to the EGAnet maintainers.
-- Done on 2026-11-26: NeuroKit2 a8fa749 installed on the main machine (0.3.1.dev31), and `time_indices.py` rerun there (`timing.csv`: all 64 index functions, 798–1,596 windows each; the previous file is `timing_old_20261103.csv`, about 15% faster, the same order).
-- Done on 2026-11-27: the redundancy rules are settled in `rules.md` (the user's decision): redundancy is judged between indices, not items (a regional index keeps or loses both items), and computation time only decides when one index is at least twice as fast, then the index the others are computed from, then, arbitrarily, the fastest. The requirement of all 4 matrices is kept. Implemented in `3_structure.qmd`.
-- Decided on 2026-11-27 (the user's): the 5 embedding features stay items of the structure (in `rules.md`, *Fixed beforehand for Study 3*), and the Study 3 run computes all 608 participants (`make_features.py` only takes the first N; the 108 reuse their cached clean epochs).
-- HPC sizing (checked 2026-11-27): on the a40 and rtx nodes (hyperthreaded), a 1-CPU task is allocated a whole core, i.e., 2 CPUs against the per-user caps (85–90% of the tasks of the tier run), so ~460 free CPUs of the 550 hold about 240 one-recording tasks at once. Per recording on 1 CPU in the calibration runs (median / max): preprocessing 4 / 5 min (0–3 from the cache), `tier_short` 25 / 71, `tier_medium` 31 / 78, `tier_long` 4 / 12, the pass with `embedding_features` 19 / 57: all within `short`'s 2-h wall. Scratch has no quota (the epochs cache is ~21 MB per recording).
+- The figures of the paper are built in [analysis/figures.R](analysis/figures.R) and also shown in a report (no figure for the paper only). Those of Studies 3 and 4 are made and saved by the *Paper Figures* sections of their reports, since the paper cannot compute them when rendered.
+- Numbers in the prose are inline values computed from the features. After a change, re-render the report and the paper, and check that the prose still matches (directions, comparisons, indices named by hand); the paper's `stopifnot()` checks some of these. Quarto can exit with an error at cleanup on Dropbox while the HTML is complete: check the log for R errors.
+- Render times on the main machine, with their caches: `1_parameters.qmd` about 5 min, `2_location.qmd` 4 min, `3_structure.qmd` 4 min (about 1 h without its cache), `4_replication.qmd` 1 min (about 25 min without its cache).
+- `features.csv` is large (778 MB in `ds005385`, 1.06 GB in `ds005385_study3`): read only the columns needed (`data.table::fread(select = )`), and select before pivoting.
+- The rules of `rules.md` are not tuned on the data they are applied to; a change made after the data are in is reported as such, with the result of the original rule.
+- A new feature function runs into its own output directory, so that the other caches and their `params.json` stay valid. The reports join it on the identifiers and check with `stopifnot()` that its `params.json` differs from the others' only where expected.
+- HPC sizing: on the hyperthreaded a40 and rtx nodes, a 1-CPU task is allocated a whole core, so it counts as 2 CPUs against the account's cap (550 CPUs, shared with the lab's other projects). A task spends about 3.4 min on start-up, so a fast function should take several recordings per task (16 for `tier_lz()`).
