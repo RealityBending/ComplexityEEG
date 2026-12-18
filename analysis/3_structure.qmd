@@ -1489,7 +1489,7 @@ Do the communities and dimensions follow descriptors of the signal that are not 
 - **Distribution:** the mode of the distribution of the values (5- and 10-bin histograms, `mode_5`, `mode_10`), and the timing of the extreme values above and below the mean (`outlier_timing_pos`, `outlier_timing_neg`).
 - **Signal quality:** the proportion of epochs in which the channel was interpolated, the kurtosis and the amplitude variability of the signal, and the proportion of rejected epochs.
 
-The descriptors in lower case come from [catch22](https://github.com/DynamicsAndNeuralSystems/catch22) (Lubba et al., 2019), 22 time-series features selected from the more than 7,000 of hctsa (Fulcher et al., 2013) for their accuracy across time-series classification tasks and their low redundancy. They are computed in the 8-s windows of consecutive clean epochs (standardized), in all channels, from the same clean epochs as the other features (`catch22_features()` of [`make_features.py`](make_features.py), in a run of its own, `ds005385_catch22`), and averaged across all the channels, like the others. Six of the 22 are left out: they measure the same kinds of things as the complexity indices or the embedding features of the structure, so their correlations with the scores would be circular. They are `entropy_pairs` (a symbolic entropy), `dfa` and `rs_range` (fluctuation analyses), `trev` (a time irreversibility, as the index Trev), `ami_timescale` (the first minimum of the automutual information, the criterion of the delay) and `embedding_dist` (distances in a two-dimensional embedding).
+The descriptors in lower case come from [catch22](https://github.com/DynamicsAndNeuralSystems/catch22) (Lubba et al., 2019), 22 time-series features selected from 4,791 features of a filtered version of hctsa (Fulcher et al., 2013) for their accuracy across 93 time-series classification datasets and their low redundancy. They are computed in the 8-s windows of consecutive clean epochs (standardized), in all channels, from the same clean epochs as the other features (`catch22_features()` of [`make_features.py`](make_features.py), in a run of its own, `ds005385_catch22`), and averaged across all the channels, like the others. Six of the 22 are left out: they measure the same kinds of things as the complexity indices or the embedding features of the structure, so their correlations with the scores would be circular. They are `entropy_pairs` (a symbolic entropy), `dfa` and `rs_range` (fluctuation analyses), `trev` (a time irreversibility, as the index Trev), `ami_timescale` (the first minimum of the automutual information, the criterion of the delay) and `embedding_dist` (distances in a two-dimensional embedding).
 
 ```{r}
 #| label: descriptors-data
@@ -1551,7 +1551,7 @@ score_rows <- bind_rows(
 
 ```{r}
 #| label: fig-descriptors
-#| fig-cap: "Correlations (Pearson) of the network scores of the main structure (columns: each higher-order dimension, in bold, then its lower-order communities, with their numbers and labels) with descriptors of the signal that are not complexity indices (rows), grouped by what they describe, in the main condition and reference. The descriptors in lower case are catch22's, by their short names. Within each group, the descriptors are ordered by the similarity of their correlations with the scores (hierarchical clustering, average linkage, of the Euclidean distances between them, with the branches turned to follow their first principal component), so that descriptors with the same pattern are next to each other."
+#| fig-cap: "Correlations (Pearson) of the network scores of the main structure (columns: each higher-order dimension, in bold, then its lower-order communities, with their numbers and labels) with descriptors of the signal that are not complexity indices (rows), grouped by what they describe, in the main condition and reference. The descriptors in lower case are catch22's, by their short names. Within each group, the descriptors are ordered by the similarity of their correlations with the scores (hierarchical clustering, average linkage, of the Euclidean distances between them, with the branches turned to follow their first principal component), so that descriptors with the same pattern are next to each other. The communities of each dimension are ordered in the same way, by their signed correlations with the descriptors, so that mirror images are at opposite ends."
 #| fig-width: !expr 3 + 0.42 * nrow(score_rows)
 #| fig-height: !expr 1.4 + 0.2 * (ncol(descriptors))
 
@@ -1574,11 +1574,19 @@ order_group <- function(m) {
   rownames(m)[order.dendrogram(tree)]
 }
 descriptor_order <- unlist(map(groups, \(g) order_group(profiles[descriptor_group(rownames(profiles)) == g, , drop = FALSE])))
+# The order of the communities in each higher-order dimension, in the same way, by the similarity of their
+# correlations with the descriptors (the score of the dimension first)
+score_order <- unlist(map(unique(main_communities$dimension), \(d) {
+  scores <- filter(score_rows, dimension == d)
+  c(scores$Score[scores$level == 1], order_group(t(profiles[, scores$Score[scores$level == 2], drop = FALSE])))
+}))
+stopifnot(setequal(score_order, score_rows$Score))
+bold_higher <- \(x) if_else(str_detect(x, "^H[0-9]+:"), paste0("**", x, "**"), x) # The higher-order dimensions in bold
 
 descriptor_r |>
   mutate(
     Dimension = factor(paste0("H", dimension), levels = paste0("H", unique(main_communities$dimension))),
-    Score = fct_inorder(if_else(level == 1, paste0("**", Score, "**"), Score)), # The higher-order dimensions in bold
+    Score = factor(Score, levels = score_order),
     Group = factor(descriptor_group(feature), levels = groups),
     Descriptor = factor(descriptor_name(feature), levels = rev(descriptor_name(descriptor_order)))
   ) |>
@@ -1586,7 +1594,7 @@ descriptor_r |>
   geom_tile(color = "white") +
   geom_text(aes(label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), size = 2.3) + # No leading zero
   facet_grid(rows = vars(Group), cols = vars(Dimension), scales = "free", space = "free") +
-  scale_x_discrete(expand = c(0, 0)) +
+  scale_x_discrete(labels = bold_higher, expand = c(0, 0)) +
   scale_y_discrete(expand = c(0, 0)) +
   scale_fill_gradient2(low = "#2196F3", mid = "white", high = "#F44336", limits = c(-1, 1)) +
   labs(x = NULL, y = NULL) +
@@ -1668,6 +1676,20 @@ nice_name <- function(x) {
   x <- sub("_([A-Z][a-z]+)$", " \\L\\1", x, perl = TRUE) |> # "MFDFA_Peak": "MFDFA peak"
     str_replace_all("_", " ")
   if_else(is.na(region), x, paste0(x, " (", region, ")"))
+}
+
+# Names of the external markers in the paper: "Freqband_RelPower_Alpha" -> "Relative alpha power"
+nice_marker <- function(x) {
+  x <- short_name(x)
+  case_when(
+    str_detect(x, "^RelPower_") ~ paste("Relative", str_to_lower(str_remove(x, "^RelPower_")), "power"),
+    str_detect(x, "^Power_") ~ paste(str_remove(x, "^Power_"), "power"),
+    .default = recode(
+      x, Aperiodic_Exponent = "Aperiodic exponent", Aperiodic_Offset = "Aperiodic offset", AlphaPeak_Frequency = "Alpha peak frequency",
+      AlphaPeak_Power = "Alpha peak power", AlphaPeak_Bandwidth = "Alpha peak bandwidth", AmplitudeVariability = "Amplitude variability",
+      Interpolated = "Interpolated epochs", RejectedEpochs = "Rejected epochs"
+    )
+  )
 }
 ```
 
@@ -1756,6 +1778,61 @@ save_figure(paper_structure, "structure", width = 10, height = 11.8)
 paper_structure
 ```
 
+### External markers
+
+The correlations of @fig-descriptors, as in the paper (`paper/figures/markers`), with the descriptors named in words and the higher-order dimensions in the colours of the tree.
+
+```{r}
+#| label: fig-paper-markers
+#| fig-cap: "Correlations (Pearson) of the network scores of the main structure with descriptors of the signal that are not complexity indices, as in @fig-descriptors, as in the paper (`paper/figures/markers`), with the descriptors of catch22 named by what they compute."
+#| fig-width: 7.2
+#| fig-height: 8.4
+
+# The catch22 descriptors in words (what each computes, as described in Time-series descriptors)
+catch22_names <- c(
+  low_freq_power = "Relative power below 25 Hz", median_freq = "Median frequency",
+  acf_timescale = "Decay time of the autocorrelation", acf_first_min = "First minimum of the autocorrelation",
+  periodicity = "Periodicity", ami2 = "Automutual information (lag 2)", whiten_timescale = "Timescale after differencing",
+  transition_variance = "Variance of symbol transitions", high_fluctuation = "Large successive differences",
+  stretch_decreasing = "Longest run of decreases", stretch_high = "Longest run above the mean",
+  forecast_error = "Error of a local mean forecast", mode_5 = "Mode (5 bins)", mode_10 = "Mode (10 bins)",
+  outlier_timing_pos = "Timing of positive extremes", outlier_timing_neg = "Timing of negative extremes"
+)
+names(catch22_names) <- paste0("Catch22_", names(catch22_names))
+stopifnot(setequal(names(catch22_names), catch22_used))
+nice_descriptor <- \(x) if_else(x %in% names(catch22_names), catch22_names[x], nice_marker(x)) # catch22's not set apart (the user's choice)
+
+# Columns: each higher-order dimension (in bold), then its communities; the dimensions in the colours of the tree
+dimension_label <- \(d) sprintf("<span style='color:%s'>**H%s**</span>", paper_colors[as.character(d)], d)
+paper_markers <- descriptor_r |>
+  mutate(
+    Dimension = factor(dimension_label(dimension), levels = dimension_label(unique(main_communities$dimension))),
+    Score = factor(Score, levels = score_order), # As in fig-descriptors: the communities by pattern
+    Group = factor(descriptor_group(feature), levels = groups),
+    Descriptor = factor(nice_descriptor(feature), levels = rev(nice_descriptor(descriptor_order)))
+  ) |>
+  ggplot(aes(x = Score, y = Descriptor, fill = r)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  geom_text(aes(label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), size = 1.8) + # No leading zero
+  facet_grid(rows = vars(Group), cols = vars(Dimension), scales = "free", space = "free", labeller = labeller(Group = label_wrap_gen(12))) +
+  scale_x_discrete(labels = bold_higher, expand = c(0, 0)) +
+  scale_y_discrete(expand = c(0, 0)) +
+  scale_fill_gradient2(low = "#2196F3", mid = "white", high = "#F44336", limits = c(-1, 1)) +
+  labs(x = NULL, y = NULL) +
+  theme_modern() +
+  theme(
+    legend.position = "none",
+    # theme_modern() sets axis.text.x.bottom and axis.text.y.left, which would override axis.text.x and axis.text.y
+    axis.text.x.bottom = ggtext::element_markdown(angle = 50, hjust = 1, size = 6.5),
+    axis.text.y.left = ggtext::element_markdown(size = 6.5),
+    strip.text.x = ggtext::element_markdown(size = 8),
+    strip.text.y = element_text(size = 6.5, face = "bold"),
+    panel.spacing = unit(3, "pt")
+  )
+save_figure(paper_markers, "markers", width = 7.2, height = 8.4)
+paper_markers
+```
+
 ### Results {#paper-results}
 
 The numbers and tables of the paper's Study 3, saved as `paper/figures/structure.rds`, which the paper reads.
@@ -1763,19 +1840,6 @@ The numbers and tables of the paper's Study 3, saved as `paper/figures/structure
 ```{r}
 #| label: paper-results
 
-# Names of the external markers in the paper: "Freqband_RelPower_Alpha" -> "Relative alpha power"
-nice_marker <- function(x) {
-  x <- short_name(x)
-  case_when(
-    str_detect(x, "^RelPower_") ~ paste("Relative", str_to_lower(str_remove(x, "^RelPower_")), "power"),
-    str_detect(x, "^Power_") ~ paste(str_remove(x, "^Power_"), "power"),
-    .default = recode(
-      x, Aperiodic_Exponent = "Aperiodic exponent", Aperiodic_Offset = "Aperiodic offset", AlphaPeak_Frequency = "Alpha peak frequency",
-      AlphaPeak_Power = "Alpha peak power", AlphaPeak_Bandwidth = "Alpha peak bandwidth", AmplitudeVariability = "Amplitude variability",
-      Interpolated = "Interpolated epochs", RejectedEpochs = "Rejected epochs"
-    )
-  )
-}
 top_marker <- function(score) { # The marker a score follows most
   r <- marker_r(score)
   tibble(Marker = nice_marker(names(r)[which.max(abs(r))]), r = r[[which.max(abs(r))]])
@@ -1794,15 +1858,27 @@ study3 <- list(
   ega = ega_table(boot), higher_ndim = c(higher_ndim),
   all_items = list(dimensions = c(lower = all$lower_order$n.dim, higher = all$higher_order$n.dim), agreement = all_agreement),
   items = transmute(ega_items, index, Index = nice_name(index), Base = nice_name(item_index(index)), dimension, community, loading, other, other_loading, lower, higher),
+  # Combined: the R² of the spectral and signal-quality features together. Reliability: the mean test–retest
+  # reliability of the indices of the community (as in the redundancy step), which bounds what any marker can explain
   communities = interpretation |>
     left_join(select(main_communities, community, loading), by = "community") |>
-    mutate(top = map(score, top_marker)) |>
+    left_join(summarise(left_join(select(ega_items, index, community), reliability, by = "index"), Reliability = mean(Reliability), .by = community), by = "community") |>
+    mutate(top = map(score, top_marker), Combined = map_dbl(score, \(s) explained(s, c(spectral, quality)))) |>
     unnest(top) |>
-    select(dimension, community, Label, Family, loading, Marker, r, Spectral, Quality, Stability, Windows, Indices),
+    select(dimension, community, Label, Family, loading, Marker, r, Spectral, Quality, Combined, Reliability, Stability, Windows, Indices),
   higher = higher_table |>
-    mutate(top = map(score, top_marker)) |>
+    mutate(top = map(score, top_marker), Combined = map_dbl(score, \(s) explained(s, c(spectral, quality)))) |>
     unnest(top) |>
-    select(dimension, Label, Reading, Marker, r, Spectral, Quality, Stability),
+    select(dimension, Label, Reading, Marker, r, Spectral, Quality, Combined, Stability),
+  # The scores against the descriptors (paper/figures/markers): adjusted R² of the spectral descriptors (with those
+  # of catch22), the time-domain ones of catch22, both, and all with the signal-quality features
+  n_catch22 = length(catch22_used), n_time = length(time_set), n_spectral_set = length(spectral_set),
+  descriptors = descriptor_r2 |>
+    mutate(
+      Label = str_remove(Score, "^[H0-9]+: "),
+      All = map_dbl(score, \(s) adjusted_r2(s, c(spectral_set, time_set, quality)))
+    ) |>
+    select(dimension, level, Label, Spectral, Time = `Time domain`, Both, All, Strongest, r),
   higher_r = higher_r,
   # What the scores follow
   n_spectral = length(spectral), pc1_share = pc1_share, pc1_exponent = pc1_exponent,

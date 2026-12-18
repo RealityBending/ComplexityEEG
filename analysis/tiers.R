@@ -1,6 +1,7 @@
 # The rules of the calibration (rules.md): the parameters of the complexity indices (rules 1-3), their
 # convergence (rule 4) and their tiers (rule 5), and the references and scalp locations of Study 2 (rules
-# 6-7). Shared by 1_parameters.qmd, 2_location.qmd and the paper, so that they all apply the same rules.
+# 6-7), and the window and settings of each index at its tier. Shared by 1_parameters.qmd, 2_location.qmd
+# and the paper, so that they all apply the same rules.
 # Needs the tidyverse and matrixStats.
 
 # Start of the plateau of a false-neighbour curve (columns <prefix><m>, m = 1, 2, ...; rule 2): the
@@ -292,4 +293,28 @@ region_criteria <- function(rule, reference = "csd", threshold = 0.50) {
       below + undefined == conditions & undefined > 0 ~ "Undecided",
       .default = "Uniform"
     ))
+}
+
+# The window and settings of each index at its tier, as the index tables of the paper and of 1_parameters.qmd
+# write them. `indices`: analysis/indices.csv; `tier_indices`: the tiers of a run's params.json (those of the
+# tier features); `params`: the parameters of a run, for the embedding features (computed in its windows of
+# the complexity indices, with its dimension). Adds the tier (NA for the embedding features) and its length, m,
+# r and w, and Window (the window, with m and r or w where the index takes them) and Parameters (Window, then
+# the fixed settings of indices.csv)
+index_settings <- function(indices, tier_indices, params) {
+  tiers <- imap(tier_indices, \(t, tier) tibble(index = unlist(t$indices), tier = tier, length = t$length, m = t$dimension, r = t$tolerance, w = t$fuzzy_width %||% NA)) |>
+    list_rbind()
+  uses_tolerance <- c("SampEn", "ApEn", "K2En") # The indices that take the tolerance of their tier (FuzzyEn takes its width)
+  indices |>
+    left_join(tiers, by = "index") |>
+    mutate(
+      length = coalesce(length, params$complexity$window_length), m = coalesce(m, params$complexity$dimension),
+      Window = case_when(
+        index %in% uses_tolerance ~ sprintf("%d s, *m* = %d, *r* = %.2f", length, m, r),
+        index == "FuzzyEn" ~ sprintf("%d s, *m* = %d, *w* = %.2f", length, m, w),
+        uses == "embedding" | index %in% c("FNN_Floor", "Tolerance", "ApEnMax") ~ sprintf("%d s, *m* = %d", length, m),
+        .default = sprintf("%d s", length)
+      ),
+      Parameters = if_else(settings == "", Window, paste0(Window, "; ", settings))
+    )
 }

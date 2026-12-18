@@ -7,6 +7,8 @@ format:
     code-fold: show
     embed-resources: true
     include-after-body: workflow_interactive.html
+bibliography: ../paper/bibliography.bib # The references of the indices (Indices of the study)
+csl: ../paper/_extensions/apaquasi/apa.csl
 execute:
   warning: false
   message: false
@@ -726,7 +728,7 @@ plot_parameters(embedding, tiers = tier_settings)
 
 The complexity indices will be computed in windows of each recording, then averaged across windows. Short windows are more numerous, but some indices are biased or noisy when computed on few points. Long windows are fewer, and less stationary. To choose their length, the indices are computed in the windows of each length. The value of a channel is the median across its windows, and the channels are then averaged (one value per recording and reference).
 
-The indices are the univariate indices of NeuroKit2 whose code was audited, but those that are not indices of a signal on their own (their calls, settings and audit are in [`indices.md`](indices.md)). Recurrence quantification analysis and multifractal DFA give several indices each (added on 2026-11-04). Fuzzy entropy and refined composite multiscale entropy, left out at first for their cost, were added on 2026-11-25 (in a run of their own, on the same recordings and windows). Those of the embedded signal use the time-delay embedding, with the chosen delay (`r params$embedding$dimension_delay * ms` ms) and a dimension *m* of `r paste(unlist(params$by_length$index_dimensions %||% params$by_length$dimensions), collapse = " and ")` (the chosen one only since 2026-11-04; until then also 5, where the false-neighbour curves levelled off in windows of 6 s or more in the pilot):
+The indices are the univariate indices of NeuroKit2 whose code was audited, but those that are not indices of a signal on their own (their calls, settings and audit are in [`indices.md`](indices.md), and their definitions and references in the [table of the indices](#index-table)). Recurrence quantification analysis and multifractal DFA give several indices each (added on 2026-11-04). Fuzzy entropy and refined composite multiscale entropy, left out at first for their cost, were added on 2026-11-25 (in a run of their own, on the same recordings and windows). Those of the embedded signal use the time-delay embedding, with the chosen delay (`r params$embedding$dimension_delay * ms` ms) and a dimension *m* of `r paste(unlist(params$by_length$index_dimensions %||% params$by_length$dimensions), collapse = " and ")` (the chosen one only since 2026-11-04; until then also 5, where the false-neighbour curves levelled off in windows of 6 s or more in the pilot):
 
 - Sample (SampEn), approximate (ApEn) and Kolmogorov (K2En) entropy, with the optimal tolerance of each length and dimension (see [Parameters](#length-parameters); with *m* = 4, from `r first(params$by_length$tolerances[["4"]])` SD in `r first(unlist(params$by_length$lengths))`-s windows to `r last(params$by_length$tolerances[["4"]])` SD in `r last(unlist(params$by_length$lengths))`-s windows), and fuzzy entropy (FuzzyEn), with *n* = 2 and the width of each length (see [Width of fuzzy entropy](#fuzzy-width)).
 - Ordinal and symbolic entropies: permutation entropy (PermEn) and its weighted (WPEn) and conditional (CPEn) versions, bubble entropy (BubbEn), increment entropy (IncrEn, of the differences between consecutive samples, with a resolution *q* of `r params$complexity$incren_q`, the largest that leaves fewer possible patterns than vectors, since with the default of 4 almost every pattern is unique), dispersion entropy (DispEn, `r params$complexity$dispen_c` classes) and symbolic dynamic entropy (SyDyEn, `r params$complexity$sydyen_c` symbols), by the same rule, and slope entropy (SlopEn).
@@ -1184,3 +1186,40 @@ The complexity indices are computed in three tiers, each in windows of its own l
 
 The optimal tolerances at these lengths are `r sprintf("%.2f", setting("Short", "Tolerance"))`, `r sprintf("%.2f", setting("Medium", "Tolerance"))` and `r sprintf("%.2f", setting("Long", "Tolerance"))` SD. Only sample, approximate and Kolmogorov entropy take a tolerance in SD, all in the `r and_list(unique(map_chr(c("SampEn", "ApEn", "K2En"), tier_of)))` tier, and fuzzy entropy, in the `r tier_of("FuzzyEn")` tier, takes a width of `r width_at(2, tier_length("FuzzyEn"))` SD (*n* = 2). The values of most indices depend on the length (and those of the entropies on the tolerance), so that the lengths and the parameters must be the same for all signals, and reported with them. With `r n_distinct(df$participant_id)` participants, the correlations are still imprecise (the 95% CI of a ρ of 0.8 is about `r sprintf("%.2f–%.2f", ci_08[1], ci_08[2])`), which is why the rule takes the lower bound of the bootstrap interval of the convergence rather than its point estimate.
 :::
+
+## Indices of the study {#index-table}
+
+```{r}
+# The indices of the study (analysis/indices.csv), with the window and settings of their tier in the tier
+# features of the calibration and structure samples (those of ds005385_lz_tiers, which has all 80), written by
+# index_settings() of tiers.R, as in the table of the paper, which leaves out the references
+index_table_tiers <- jsonlite::read_json("../data/features/ds005385_lz_tiers/params.json")$tier_indices
+index_table <- read.csv("indices.csv", fileEncoding = "UTF-8") |>
+  index_settings(index_table_tiers, params)
+stopifnot(
+  setequal(index_table$index[index_table$uses != "feature"], unlist(map(index_table_tiers, "indices"))),
+  all(index_table$reference != "")
+)
+```
+
+The `r sum(index_table$uses != "feature")` complexity indices of the study, and the `r sum(index_table$uses == "feature")` features of the embedding that are items of the structure ([third report](3_structure.html)), with their definition, the window and settings of their tier (rules of [Tiers](#tiers)), and their original reference. They are those of the table of the paper, which is built from the same file ([`indices.csv`](indices.csv)) but leaves out the references; the NeuroKit2 call of each, with the settings left at NeuroKit2's defaults, is in [`indices.md`](indices.md). The delay τ is `r params$embedding$dimension_delay * ms` ms for all the indices that use one, and recurrence quantification analysis (RQA) is computed at a recurrence rate of 1%.
+
+```{r}
+#| label: tbl-indices
+#| tbl-cap: "The indices of the study: definition, window and settings at their tier, and original reference"
+
+index_uses <- c(embedding = "Embedding", delay = "Delay only", none = "Values", feature = "Embedding (feature)")
+index_table |>
+  arrange(match(uses, names(index_uses)), str_to_lower(label)) |>
+  mutate(
+    `Computed on` = index_uses[uses],
+    Tier = coalesce(tier_names[tier], "–"),
+    Reference = map_chr(str_split(reference, "; "), \(k) paste0("@", k, collapse = "; "))
+  ) |>
+  select(Index = label, Name = name, Family = type, `Computed on`, Definition = definition, Tier, `Window and settings` = Parameters, Reference) |>
+  knitr::kable()
+```
+
+*Computed on*: the time-delay embedding (delay τ and dimension *m*), the delay only, or the values or successive samples of the signal. *Window and settings*: the window of the tier, with the dimension *m* and the tolerance *r* (in SD) or the width *w* estimated at that length where the index takes them, then the other fixed settings (NeuroKit2's defaults otherwise). The features of the embedding are computed in the `r params$complexity$window_length`-s windows. RQA: recurrence quantification analysis; MFDFA: singularity spectrum of multifractal detrended fluctuation analysis.
+
+## References

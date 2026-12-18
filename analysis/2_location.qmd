@@ -546,7 +546,7 @@ By rule 6, the mastoid values are interchangeable with the CSD values for `r nro
 
 ## The figure of the paper {#paper-figure}
 
-The paper's Study 2 has one figure (since 2026-11-30, replacing three: the [regional medians](#within-and-between-regions), [rule 7](#regions) and [rule 6](#references) above), from the [tier features](#tier-features) in all the channels present for all references, with the eyes closed: (a) the scalp maps of three exemplar indices, by reference (each channel's correlation across participants with the posterior mean); (b) rule 7 for every index, by reference; (c) rule 6 read as in [Reading rule 6](#reading-rule-6), the agreement of the mastoid values with the CSD values of the same recordings against that of the CSD values with themselves after the battery; (d) the correlations between the channels of every index with the CSD, by tier. In (d), the channels are ordered by their front–back position alone: listed row by row (left to right in each row of electrodes), the matrices showed stripes, which were not a difference between the hemispheres (left pairs of channels and their mirror right pairs correlated alike) but the distance between the electrodes and the weaker outer channels, which recur in every row.
+The paper's Study 2 has one figure (since 2026-11-30, replacing three: the [regional medians](#within-and-between-regions), [rule 7](#regions) and [rule 6](#references) above), from the [tier features](#tier-features) in all the channels present for all references, with the eyes closed: (a) the scalp maps of three exemplar indices, by reference (each channel's correlation across participants with the posterior mean); (b) rule 7 for every index, by reference; (c) the correlations between the channels of every index with the CSD, by tier (rule 6 is given in the text). In (c), the channels are ordered by their front–back position alone: listed row by row (left to right in each row of electrodes), the matrices showed stripes, which were not a difference between the hemispheres (left pairs of channels and their mirror right pairs correlated alike) but the distance between the electrodes and the weaker outer channels, which recur in every row.
 
 ```{r}
 #| label: fig-location
@@ -564,7 +564,7 @@ correlations <- tier_long |>
   filter(acquisition == "pre") |>
   select(participant_id, task, reference, channel, Index, value) |>
   channel_correlations(location_channels) # figures.R
-exemplars <- c(PFD = "uniform", CPEn = "regional", UDB = "opposite")
+exemplars <- c(PFD = "uniform", CPEn = "regional", CREn = "opposite")
 seeds <- seed_correlations(filter(tier_long, Index %in% names(exemplars)), filter(by_region, Index %in% names(exemplars)))
 plot_location(seeds, rule7, correlations, tiers, electrodes, exemplars, "EyesClosed", references)
 ```

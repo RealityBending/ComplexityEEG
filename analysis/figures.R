@@ -393,7 +393,7 @@ seed_correlations <- function(long, by_region, region = "Posterior") {
 # electrodes.csv). The references are codes (average, mastoids, csd), labelled by `references`. The colours of the
 # correlations are those of the other figures of the paper (blue negative, red positive)
 plot_location <- function(seeds, rule7, correlations, tiers, electrodes, exemplars, condition, references,
-                          threshold = 0.50, n_col = 18, labelled = c("RotAsym", "Trev", "CREn", "MSEn", "PermEn", "SampEn", "LZC", "DFA", "HFD"),
+                          threshold = 0.50, n_col = 18, labelled = c("RotAsym", "MSEn", "PermEn", "SampEn", "LZC", "DFA", "HFD"),
                           rightmost = 3) {
   exemplar_labels <- set_names(paste0(names(exemplars), ": ", exemplars), names(exemplars))
   exemplar_colors <- set_names(c("#009E73", "#E69F00", "#CC79A7", "#56B4E9")[seq_along(exemplars)], names(exemplars))
