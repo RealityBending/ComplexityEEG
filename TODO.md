@@ -23,7 +23,7 @@ What is left, to pick up the work with a new agent (rewritten on 2026-12-13). Re
 
 ## Paper
 
-1. **To be read by the user:** the Introduction (drafted 2026-11-29), the Discussions of Studies 1–4, Study 4 as a whole, the General Discussion with its table of recommendations (`tbl-recommendations`, drafted 2026-12-18; notes in the comment after it), and the abstract (drafted 2026-12-18; its numbers are written by hand in the YAML header and checked by the `abstract-check` chunk).
+1. **To be read by the user:** the Introduction (drafted 2026-11-29), the Discussions of Studies 1–4, Study 4 as a whole, the General Discussion with its figure of recommendations (`fig-recommendations`, `plot_recommendations()` of `figures.R`, which replaced the table on 2026-12-19; notes in the comment after it), and the abstract (drafted 2026-12-18; its numbers are written by hand in the YAML header and checked by the `abstract-check` chunk).
 2. **Still to write:**
    - Possibly (offered to the user on 2026-12-18, not decided): the coverage of each community by the minimal set and the full map, in `3_structure.qmd` and `structure.rds`, so that the paper can say with numbers that the minimal set covers the frontal ordinal entropies least (AGENTS.md, 2026-12-18).
 3. **To confirm with the user:** the reading of the families. With fLZc and LZs, the aperiodic family splits in two with all 608 participants (AGENTS.md, 2026-12-12). The families are therefore described on the four structures of the structure sample, while the other two families still hold in all five. This is Claude's reading, in `3_structure.qmd` (*Higher order*), the paper's Study 3, rule 12 of `rules.md` and `4_replication.qmd`.

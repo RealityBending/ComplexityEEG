@@ -1263,3 +1263,26 @@ replication <- list(
 saveRDS(replication, "../paper/figures/replication.rds")
 str(replication, max.level = 1, give.attr = FALSE)
 ```
+
+### Recommendations {#recommendations}
+
+The paper's figure of the recommendations (its General Discussion) is drawn by `plot_recommendations()` of `figures.R`, which the paper calls itself when it is rendered, from the tiers (the parameters of Study 1), the recommended indices of Study 3, and the `r length(replication$rule10$regional)` regional indices of Study 2. It is shown here too.
+
+```{r}
+#| label: fig-recommendations
+#| fig-cap: "The recommendations of the paper as a pipeline (paper, General Discussion): (1) the indices recommended by Study 3 (the minimal set filled; with the others, the full map), in the colour of their higher-order dimension, in the lane of the tier they are computed in; (2) the window length (dark tiles: 16 s of signal cut into the windows of the tier), dimension *m* and tolerance *r* (or width *w* of fuzzy entropy; both in SD) of each tier, and the delay τ, the same in all tiers, with a drawing (of a chaotic oscillator, a Rössler system) of an embedded vector (filled points) and of one of its neighbours (hollow points; bars: the tolerance *r* around the points of the vector), and of the path of the signal in the embedding space (its first two coordinates; in colour, the segment shown, from its start to its end; grey, the rest of the signal), where a neighbour is within *r* on every coordinate; (3) the reference and the channels averaged (in colour: the frontal and posterior channels of the regional indices with the CSD; red: the linked mastoids, the reference shared by all channels); (4) what to report."
+#| fig-width: 7
+#| fig-height: 5.5
+#| dev: ragg_png
+
+source("figures.R")
+params_dortmund <- jsonlite::read_json("../data/features/ds005385_lz_tiers/params.json")
+stopifnot(
+  identical(params_dortmund$tier_indices, params$tier_indices) # The tiers of Studies 1-3, applied unchanged to PREDICT
+)
+plot_recommendations(
+  params_dortmund$tier_indices, s3$recommended, s3$higher,
+  n_regional = length(replication$rule10$regional), delay = params_dortmund$embedding$dimension_delay, sfreq = params_dortmund$sfreq,
+  electrodes = read.csv("electrodes.csv", comment.char = "#")
+)
+```

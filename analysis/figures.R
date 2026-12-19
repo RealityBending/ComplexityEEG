@@ -1,4 +1,4 @@
-# Figures shared by the reports (analysis/1_parameters.qmd, analysis/2_location.qmd) and the paper
+# Figures shared by the reports (analysis/1_parameters.qmd, analysis/2_location.qmd, analysis/4_replication.qmd) and the paper
 # (paper/manuscript.qmd), so that the figures of the paper are those of the reports. Sourced by them,
 # after the tidyverse and easystats are loaded.
 
@@ -540,4 +540,351 @@ tier_grob <- function(p, slots, gap = unit(6, "pt"), label_width = unit(10, "pt"
     g <- gtable::gtable_add_grob(g, label, t = strip_t[tiers$first[i]], b = panel_t[tiers$last[i]], l = 1, name = paste0("tier-label-", i))
   }
   g
+}
+
+# The recommendations (the paper's General Discussion, also in analysis/4_replication.qmd) ---------------------------
+
+# The recommendations as a pipeline, in four stages: (1) the recommended indices of Study 3, in the lane of the tier
+# they are computed in; (2) a drawing of the embedding (a vector of the signal and a neighbour, with the tolerance
+# around the vector's points, then the path of the signal in the embedding space), and, in each lane, a signal cut
+# into the windows of the tier, with its parameters (Study 1); (3) the reference and the channels (Study 2); (4) what
+# to report. A diagram drawn in a canvas of 140 x 110 units of 0.05 in, so for a figure of 7 x 5.5 in (the widths of
+# the chips are measured in it). Arguments: tier_info, the tiers of params.json (tier_indices); recommended and
+# dimensions, those of Study 3 (structure.rds: recommended, higher); n_regional, the number of regional indices with
+# the CSD (rule 7); delay and sfreq, the delay (in samples) and the sampling rate; electrodes, the positions of the
+# channels (analysis/electrodes.csv); colors, those of the higher-order dimensions in Figure 4 (3_structure.qmd);
+# embedding_length, the length of the windows in which the embedding parameters (indices of Study 3) are estimated
+plot_recommendations <- function(tier_info, recommended, dimensions, n_regional, delay, sfreq, electrodes,
+                                 colors = c("Fast-activity diversity" = "#2196F3", Arrhythmicity = "#9C27B0", Smoothness = "#FF9800"),
+                                 embedding_length = 8) {
+  ink <- "#16213A" # The dark elements: the numbers, the signals' screens, the report
+  ink_soft <- "#2B3B5E"
+  panel_fill <- "#EDF0F4"
+  muted <- "#7B8794"
+  flow <- "#A7B0BD"
+  ok <- "#1E8E4A"
+  ok_light <- "#6BE39A"
+  time_colors <- c("#22D3EE", "#FDE68A") # Along the signal of the embedding drawing, from its start to its end
+  vector_color <- "#FF5C8A"
+  trace_color <- "#DCE6F8"
+  warn <- "#E53935"
+  region_fills <- c(Frontal = "#3A7D8C", Posterior = "#B5651D", Central = "#C3C9D1")
+  stopifnot(setequal(dimensions$Label, names(colors)))
+  dimension_colors <- set_names(colors[dimensions$Label], dimensions$dimension)
+
+  # The tiers, and the tier of each recommended index (the embedding parameters: that of their windows)
+  tiers <- tibble(
+    tier = names(tier_info), Tier = str_to_title(tier), length = map_dbl(tier_info, "length"), m = map_dbl(tier_info, "dimension"),
+    r = map_dbl(tier_info, "tolerance"), w = map_dbl(tier_info, \(t) t$fuzzy_width %||% NA_real_), n = map_int(tier_info, \(t) length(t$indices))
+  ) |>
+    arrange(length)
+  base <- \(x) sub("_(Frontal|Posterior)$", "", sub("^[A-Za-z]+_", "", x)) # "Entropy_CPEn_Posterior" -> "CPEn"
+  tier_of <- \(index) map_chr(index, \(i) {
+    if (startsWith(i, "Embedding_")) return(tiers$tier[tiers$length == embedding_length])
+    tiers$tier[map_lgl(tier_info[tiers$tier], \(t) base(i) %in% unlist(t$indices))]
+  })
+  rec <- recommended |>
+    mutate(
+      tier = tier_of(index), color = dimension_colors[as.character(dimension)],
+      label = Index |> str_replace(" \\(posterior\\)", "<sub>post</sub>") |> str_replace(" \\(frontal\\)", "<sub>front</sub>")
+    )
+
+  # The lanes of the tiers, shared by stages 1 (their indices) and 2 (their windows and parameters)
+  lanes <- tiers |> mutate(ymin = c(57.5, 39, 20.5), ymax = ymin + 16, y = (ymin + ymax) / 2)
+  top <- 110
+  p <- ggplot() +
+    rec_stage(0, 37, 17, top, 1, "Choose indices", panel_fill, ink) +
+    rec_stage(40.5, 91, 17, top, 2, "Set windows & embedding", panel_fill, ink) +
+    rec_stage(94.5, 140, 17, top, 3, "Set reference & channels", panel_fill, ink)
+
+  # (1) The indices: a key (the minimal set filled; with the others, the full map; colour: the higher-order dimension),
+  # then the chips of each tier, in its lane
+  key <- rec_chips(c(sprintf("Minimal set · %s", sum(rec$minimal)), sprintf("Full map · %s", nrow(rec))), 3.2, 95.3,
+                   bold = c(TRUE, FALSE), fill = c(muted, "white"), colour = muted, text = c("white", ink), r = 5)
+  legend <- tibble(x = 4.2, y = 90 - 2.9 * (seq_len(nrow(dimensions)) - 1), label = dimensions$Label, colour = unname(dimension_colors))
+  p <- p + key$layers +
+    geom_point(data = legend, aes(x, y, colour = I(colour)), size = 1.7) +
+    rec_text(legend$x + 2, legend$y, legend$label, 6, hjust = 0, colour = ink)
+  for (i in seq_len(nrow(lanes))) {
+    r <- rec |>
+      filter(tier == lanes$tier[i]) |>
+      arrange(!minimal, dimension)
+    chips <- rec_chips(r$label, 3.2, lanes$y[i], width = 30.8, bold = r$minimal, fill = if_else(r$minimal, r$color, "white"),
+                       colour = r$color, text = if_else(r$minimal, "white", ink), h = 2.9, row_gap = 0.75)
+    p <- p + rec_box(1.8, 35.2, lanes$ymin[i], lanes$ymax[i], fill = "white", colour = NA, r = 4) + chips$layers +
+      rec_chevron(38.75, lanes$y[i], flow, s = 1.5)
+  }
+
+  # (2) The embedding, on a screen, drawn with a chaotic oscillator (rec_oscillator()), whose path in the embedding
+  # space is a classical attractor: a segment of the signal with one vector (m points, a delay apart), the tolerance
+  # around each of its points, and a neighbour (each point within r of the vector's), the segment being chosen so
+  # that it is one as drawn; then the embedding space (its first two coordinates): the path of the signal (grey), that
+  # of the segment (in the colours of its time), and the two vectors as points, the neighbour within r
+  delay_ms <- delay * 1000 / sfreq
+  r_short <- tiers$r[1]
+  n <- 100 # The samples of the segment
+  long <- 1500 # The samples of the path in the embedding space, from the start of the segment
+  from <- 14 # The first sample of the vector
+  starts <- (from + 4 * delay + 4):(n - 3 * delay)
+  oscillator <- rec_oscillator(long + delay + 600, sfreq)$x
+  for (offset in 0:600) {
+    signal <- oscillator[offset + seq_len(long + delay)]
+    first <- signal[from + delay * 0:3]
+    gaps <- map_dbl(starts, \(k) max(abs(signal[k + delay * 0:3] - first)))
+    near <- gaps > 0.35 * r_short & gaps < 0.7 * r_short # A neighbour, and not the same vector
+    # A vector whose labels have room, and whose tolerance is inside the oscillator's range
+    inside <- all(abs(first[1:2]) + r_short < 0.95 * max(abs(range(oscillator))))
+    if (any(near) && diff(range(first)) > 1.2 && min(first) > -1.4 && inside) break
+  }
+  stopifnot(any(near), offset < 600)
+  start <- starts[near][which.min(abs(gaps[near] - 0.5 * r_short))]
+  second <- signal[start + delay * 0:3]
+  y_scale <- 2.5
+  baseline <- 82.6
+  to_x <- \(i) 45 + (i - 1) * 20 / (n - 1)
+  to_y <- \(x) 91.3 + x * y_scale
+  smooth <- \(i, k = 6) spline(seq_along(i), signal[i], n = k * length(i))$y # The signal at samples i, interpolated
+  time <- colorRampPalette(time_colors)(6 * n)
+  trace <- tibble(X = to_x(seq(1, n, length.out = 6 * n)), Y = to_y(smooth(seq_len(n))), colour = time)
+  v1 <- tibble(X = to_x(from + delay * 0:3), Y = to_y(first))
+  v2 <- tibble(X = to_x(start + delay * 0:3), Y = to_y(second), ymin = v1$Y - r_short * y_scale, ymax = v1$Y + r_short * y_scale)
+  # The embedding space, 7.9 units around its centre
+  cx <- 79.4
+  cy <- 88.8
+  cloud <- tibble(a = smooth(seq_len(long)), b = smooth(delay + seq_len(long)))
+  centre <- c(mean(range(cloud$a)), mean(range(cloud$b)))
+  s <- 2 * 7.9 / max(diff(range(cloud$a)), diff(range(cloud$b)))
+  cloud <- mutate(cloud, X = cx + (a - centre[1]) * s, Y = cy + (b - centre[2]) * s)
+  space <- mutate(cloud[seq_len(6 * n), ], colour = time)
+  A <- c(cx + (first[1] - centre[1]) * s, cy + (first[2] - centre[2]) * s)
+  B <- c(cx + (second[1] - centre[1]) * s, cy + (second[2] - centre[2]) * s)
+  p <- p +
+    rec_box(42.3, 89.2, 77, 100.5, fill = ink, colour = NA, r = 4) +
+    geom_path(data = trace, aes(X, Y, colour = I(colour), group = 1), linewidth = 0.45, lineend = "round") +
+    geom_segment(data = v1, aes(x = X, xend = X, y = baseline, yend = Y), linetype = "11", colour = vector_color, linewidth = 0.3) +
+    geom_errorbar(data = v2, aes(x = X, ymin = ymin, ymax = ymax), width = 0.9, colour = vector_color, linewidth = 0.3, alpha = 0.85) +
+    geom_point(data = v1, aes(X, Y), colour = vector_color, size = 1.4) +
+    geom_point(data = v2, aes(X, Y), colour = vector_color, size = 1.25, shape = 21, fill = ink, stroke = 0.55) +
+    annotate("segment", x = v1$X[1], xend = v1$X[2], y = baseline, yend = baseline, linewidth = 0.3, colour = "white",
+             arrow = arrow(ends = "both", length = unit(1.7, "pt"), angle = 25, type = "closed")) +
+    rec_text(v1$X[1] - 0.4, baseline - 2.2, sprintf("τ = %s ms", delay_ms), 6, hjust = 0, colour = "white") +
+    rec_text(v1$X[4] + 1, baseline + 0.3, "*m* points", 6, hjust = 0, colour = vector_color) +
+    rec_text(v2$X[which.min(v2$ymin)], min(v2$ymin) - 1.2, "± *r*", 6, colour = vector_color) +
+    annotate("segment", x = 66.4, xend = 68.3, y = cy, yend = cy, colour = flow, linewidth = 0.35, arrow = arrow(length = unit(2.5, "pt"), type = "closed", angle = 25)) +
+    annotate("path", x = c(cx - 8.6, cx - 8.6, cx + 8.6), y = c(cy + 8.6, cy - 8.6, cy - 8.6), colour = flow, linewidth = 0.25, alpha = 0.6) +
+    geom_path(data = cloud, aes(X, Y), colour = trace_color, linewidth = 0.13, alpha = 0.45, lineend = "round") +
+    geom_path(data = space, aes(X, Y, colour = I(colour), group = 1), linewidth = 0.45, lineend = "round") +
+    rec_box(A[1] - r_short * s, A[1] + r_short * s, A[2] - r_short * s, A[2] + r_short * s, fill = alpha(vector_color, 0.25), colour = vector_color, r = 1.2, linewidth = 0.4) +
+    annotate("point", x = A[1], y = A[2], colour = vector_color, size = 1.4) +
+    annotate("point", x = B[1], y = B[2], colour = vector_color, size = 1.25, shape = 21, fill = ink, stroke = 0.55) +
+    rec_text(A[1] - r_short * s - 0.5, A[2] + r_short * s - 0.2, "*r*", 6.5, hjust = 1, vjust = 1, colour = vector_color, fill = alpha(ink, 0.8)) +
+    rec_text(cx + 8.6, cy - 9.8, "x(*t*)", 5, hjust = 1, colour = flow) +
+    rec_text(cx - 9.7, cy + 8.6, "x(*t* + τ)", 5, hjust = 1, colour = flow, angle = 90)
+
+  # The lanes: each with a signal cut into its windows, and its parameters
+  eeg <- rec_eeg(16, 125, 3)
+  x0 <- 57.5
+  x1 <- 77
+  gap <- 0.4
+  for (i in seq_len(nrow(lanes))) {
+    lane <- lanes[i, ]
+    k <- 16 / lane$length
+    half <- 4.7
+    tile <- (x1 - x0 - (k - 1) * gap) / k
+    p <- p + rec_box(42.3, 89.2, lane$ymin, lane$ymax, fill = "white", colour = NA, r = 4)
+    trace <- mutate(eeg, X = x0 + (t - min(t)) * (x1 - x0) / 16, Y = lane$y + pmax(pmin(x, 2.6), -2.6) * (half - 0.7) / 2.6, tile = NA_integer_)
+    for (j in seq_len(k)) {
+      xmin <- x0 + (j - 1) * (tile + gap)
+      p <- p + rec_box(xmin, xmin + tile, lane$y - half, lane$y + half, fill = ink, colour = NA, r = 2)
+      trace$tile[trace$X > xmin + 0.15 & trace$X < xmin + tile - 0.15] <- j
+    }
+    width <- if (is.na(lane$w)) "" else sprintf("<br>*w* = **%s**", lane$w)
+    p <- p +
+      geom_path(data = filter(trace, !is.na(tile)), aes(X, Y, group = tile), linewidth = 0.13, colour = trace_color) +
+      rec_text(44.5, lane$y + 4.5, toupper(lane$Tier), 5, hjust = 0, colour = muted) +
+      rec_text(44.3, lane$y + 0.5, sprintf("**%s s**", lane$length), 14, hjust = 0, colour = ink) +
+      rec_text(44.5, lane$y - 3.9, sprintf("%s indices", lane$n), 5.6, hjust = 0, colour = muted) +
+      rec_text(79, lane$y, sprintf("*m* = **%s**<br>*r* = **%s**%s", lane$m, sprintf("%.2f", lane$r), width), 6.6, hjust = 0, colour = ink, lineheight = 1.35)
+  }
+  p <- p + rec_chevron(92.75, 47, flow, s = 2.2)
+
+  # (3) The reference and the channels: the CSD (the regions of rule 7 coloured) and the linked mastoids (TP9, TP10)
+  csd <- electrodes |>
+    filter(!channel %in% c("TP9", "TP10")) |>
+    mutate(fill = unname(region_fills[channel_region(channel)]))
+  mastoids <- mutate(electrodes, fill = if_else(channel %in% c("TP9", "TP10"), warn, "#8A93A0"))
+  hx <- 108
+  tx <- 122.6
+  p <- p +
+    rec_head(hx, 82.5, 12.5, csd, halo = TRUE, outline = ink) +
+    rec_text(tx, 90.7, "HIGH DENSITY", 5, hjust = 0, colour = muted) +
+    rec_text(tx, 87.1, "**CSD**", 10.5, hjust = 0, colour = ink) +
+    rec_text(tx, 83.5, "local activity", 6.2, hjust = 0, colour = ink) +
+    rec_tick(tx, 78.5, ok, s = 0.8, linewidth = 0.55) +
+    rec_text(tx + 2.2, 78.5, "whole-scalp mean", 5.6, hjust = 0, colour = ink) +
+    rec_tick(tx, 75.7, ok, s = 0.8, linewidth = 0.55) +
+    rec_text(tx + 2.2, 75.7, sprintf("&#43; %s regional indices", n_regional), 5.6, hjust = 0, colour = ink) + # "+ ": a list in markdown
+    annotate("segment", x = hx, xend = hx, y = 69.5, yend = 51, colour = warn, linewidth = 0.35, linetype = "22") +
+    annotate("point", x = hx, y = 60.2, colour = warn, size = 6) +
+    rec_text(hx, 60.3, "<span style='color:white'>**≠**</span>", 10) +
+    rec_text(hx + 4, 60.2, "never pool<br>or compare", 6.2, hjust = 0, colour = ink, lineheight = 1.15) +
+    rec_head(hx, 37, 12.5, mastoids, marked = c("TP9", "TP10"), web = warn, outline = ink) +
+    rec_text(tx, 46.4, "LOW DENSITY", 5, hjust = 0, colour = muted) +
+    rec_text(tx, 40.9, "**Linked<br>mastoids**", 10.5, hjust = 0, colour = ink, lineheight = 1.05) +
+    rec_text(tx, 35.1, "shared activity", 6.2, hjust = 0, colour = ink) +
+    rec_tick(tx, 31.4, ok, s = 0.8, linewidth = 0.55) +
+    rec_text(tx + 2.2, 31.4, "whole-scalp mean", 5.6, hjust = 0, colour = ink) +
+    rec_chevron(117.25, 15.25, flow, direction = "down", s = 1.5)
+
+  # (4) What to report, and how to interpret
+  items <- c("window length", "τ (ms), *m*, *r*", "reference", "channels", "band & sampling rate", "software version")
+  report <- rec_chips(items, 35, 6.75, width = 62, fill = ink_soft, colour = NA, text = "white", size = 6.3, h = 3.5, gap = 1.1, row_gap = 1.2, r = 6, tick = ok_light)
+  f <- 10^seq(0, 1.7, length.out = 80)
+  spectrum <- tibble(X = 101.6 + log10(f) * 5.4 / 1.7, Y = 9.7 - 0.9 * log10(f) * 5.5 / 1.7 + 2.3 * exp(-(log10(f) - 1)^2 / 0.006))
+  p <- p + rec_box(0, 140, 0, 13.5, fill = ink, colour = NA, r = 7) +
+    rec_number(4.2, 6.75, 4, fill = "white", colour = ink) +
+    rec_text(8.6, 6.75, "<span style='color:white'>**Report &<br>interpret**</span>", 8.6, hjust = 0, lineheight = 1.1) +
+    report$layers +
+    rec_box(99.5, 138.2, 1.8, 11.7, fill = "#FFC857", colour = NA, r = 4) +
+    annotate("path", x = c(101.2, 101.2, 107.6), y = c(10.6, 2.9, 2.9), colour = ink, linewidth = 0.3) +
+    geom_path(data = spectrum, aes(X, Y), colour = ink, linewidth = 0.55, lineend = "round") +
+    rec_text(109.4, 6.75, "**Interpret**<br>name what the index computes;<br>test if the spectrum explains it", 6, hjust = 0, colour = ink, lineheight = 1.25)
+
+  p +
+    coord_fixed(xlim = c(0, 140), ylim = c(0, top), expand = FALSE, clip = "off") +
+    theme_void() +
+    theme(plot.background = element_rect(fill = "white", colour = NA))
+}
+
+# The pieces of plot_recommendations(), in its units (0.05 in); text sizes in pt
+rec_text <- function(x, y, label, size = 7, hjust = 0.5, vjust = 0.5, colour = "black", lineheight = 1.2, angle = 0, fill = NA) {
+  ggtext::geom_richtext(
+    data = tibble(x = x, y = y, label = label), aes(x, y, label = label), size = size / .pt, hjust = hjust, vjust = vjust,
+    colour = colour, fill = fill, label.colour = NA, label.padding = unit(if (is.na(fill)) 0 else 1, "pt"), lineheight = lineheight, angle = angle
+  )
+}
+rec_box <- function(xmin, xmax, ymin, ymax, fill = "white", colour = "grey55", r = 3, linewidth = 0.3) {
+  ggforce::geom_shape(
+    data = tibble(x = c(xmin, xmax, xmax, xmin), y = c(ymin, ymin, ymax, ymax)), aes(x, y),
+    fill = fill, colour = colour, radius = unit(r, "pt"), linewidth = linewidth
+  )
+}
+# The width of labels (without their markup), in the units of the canvas
+rec_width <- function(labels, size, bold = FALSE) {
+  plain <- str_remove_all(labels, "<[^>]+>|\\*")
+  # At a high resolution: at 72 dpi, the widths are those of hinted glyphs, about 10% narrower than drawn
+  systemfonts::string_width(plain, family = "sans", size = size, res = 7200, weight = if_else(bold, "bold", "normal")) / 7200 / 0.05
+}
+rec_chevron <- function(x, y, colour, direction = "right", s = 2) {
+  shape <- if (direction == "right") tibble(x = x + c(-s / 2, s / 2, -s / 2), y = y + c(s, 0, -s)) else tibble(x = x + c(-s, 0, s), y = y + c(s / 2, -s / 2, s / 2))
+  geom_path(data = shape, aes(x, y), colour = colour, linewidth = 0.9, lineend = "round", linejoin = "round")
+}
+rec_number <- function(x, y, n, fill = "grey20", colour = "white") {
+  list(geom_point(data = tibble(x = x, y = y), aes(x, y), size = 6, colour = fill), rec_text(x, y, sprintf("**%s**", n), 8.5, colour = colour))
+}
+rec_tick <- function(x, y, colour, s = 1, linewidth = 0.5) {
+  geom_path(data = tibble(x = x + s * c(0, 0.6, 1.8), y = y + s * c(0, -0.6, 0.8)), aes(x, y), colour = colour, linewidth = linewidth, lineend = "round", linejoin = "round")
+}
+# A stage: its panel, number and title
+rec_stage <- function(xmin, xmax, ymin, ymax, n, name, fill, ink) {
+  list(
+    rec_box(xmin, xmax, ymin, ymax, fill = fill, colour = NA, r = 7), rec_number(xmin + 4.4, ymax - 4.8, n, fill = ink),
+    rec_text(xmin + 8.6, ymax - 4.8, sprintf("**%s**", name), 8.6, hjust = 0, colour = ink)
+  )
+}
+# Labels in rounded boxes, left-aligned from x and wrapped within a width, centred vertically on y (tick: the colour of
+# a tick before each label, if any); the layers and the right edge of the widest row
+rec_chips <- function(labels, x, y, width = Inf, bold = FALSE, fill = "white", colour = "grey60", text = "black", size = 6, h = 3, gap = 0.8,
+                      row_gap = 0.9, pad = 1.1, r = 3, tick = NULL) {
+  n <- length(labels)
+  bold <- rep_len(bold, n)
+  fill <- rep_len(fill, n)
+  colour <- rep_len(colour, n)
+  text <- rep_len(text, n)
+  lead <- if (is.null(tick)) 0 else 2.3 # The room of the tick
+  w <- rec_width(labels, size, bold) + 2 * pad + lead
+  row <- integer(n)
+  current <- 1
+  used <- 0
+  for (i in seq_len(n)) {
+    if (used > 0 && used + w[i] > width) {
+      current <- current + 1
+      used <- 0
+    }
+    row[i] <- current
+    used <- used + w[i] + gap
+  }
+  top <- y + (max(row) * h + (max(row) - 1) * row_gap) / 2
+  left <- x + unlist(map(split(w, row), \(ws) c(0, cumsum(ws + gap))[seq_along(ws)]))
+  middle <- top - h / 2 - (row - 1) * (h + row_gap)
+  layers <- map(seq_len(n), \(i) list(
+    rec_box(left[i], left[i] + w[i], middle[i] - h / 2, middle[i] + h / 2, fill = fill[i], colour = colour[i], r = r, linewidth = 0.3),
+    if (!is.null(tick)) rec_tick(left[i] + pad, middle[i] + 0.05, tick, s = 0.85, linewidth = 0.55),
+    if (is.null(tick)) {
+      rec_text(left[i] + w[i] / 2, middle[i], if (bold[i]) paste0("**", labels[i], "**") else labels[i], size, colour = text[i])
+    } else {
+      rec_text(left[i] + pad + lead, middle[i], if (bold[i]) paste0("**", labels[i], "**") else labels[i], size, hjust = 0, colour = text[i])
+    }
+  ))
+  list(layers = layers, right = max(left + w))
+}
+# A head (as in plot_location()) of radius R at (cx, cy), with its channels (columns x, y, fill; those in marked larger).
+# halo: a halo around each coloured channel (its local activity); web: the colour of lines from each channel to the
+# marked ones (their shared reference)
+rec_head <- function(cx, cy, R, channels, marked = character(), halo = FALSE, web = NULL, outline = "grey40") {
+  k <- R / 1.24 # The head and its nose span 1.24 (plot_location())
+  shape <- tibble(t = seq(0, 2 * pi, length.out = 200), x = cx + 1.12 * k * cos(t), y = cy + 1.12 * k * sin(t))
+  nose <- tibble(x = cx + k * c(-0.12, 0, 0.12), y = cy + k * c(1.11, 1.24, 1.11))
+  ears <- bind_rows(
+    tibble(t = seq(pi / 2, 3 * pi / 2, length.out = 40), x = cx + k * (-1.12 + 0.07 * cos(t)), y = cy + k * 0.2 * sin(t), side = "left"),
+    tibble(t = seq(-pi / 2, pi / 2, length.out = 40), x = cx + k * (1.12 + 0.07 * cos(t)), y = cy + k * 0.2 * sin(t), side = "right")
+  )
+  channels <- mutate(channels, x = cx + k * x, y = cy + k * y)
+  others <- filter(channels, !channel %in% marked)
+  layers <- list(
+    geom_polygon(data = shape, aes(x, y), fill = "white", colour = outline, linewidth = 0.45),
+    geom_path(data = nose, aes(x, y), colour = outline, linewidth = 0.45, lineend = "round", linejoin = "round"),
+    geom_path(data = ears, aes(x, y, group = side), colour = outline, linewidth = 0.45, lineend = "round")
+  )
+  if (!is.null(web)) {
+    links <- tidyr::crossing(select(others, x, y), select(filter(channels, channel %in% marked), xend = x, yend = y))
+    layers <- c(layers, list(geom_segment(data = links, aes(x = x, y = y, xend = xend, yend = yend), colour = web, linewidth = 0.12, alpha = 0.3)))
+  }
+  if (halo) layers <- c(layers, list(geom_point(data = others, aes(x, y, colour = I(fill)), size = 2.9, alpha = 0.22)))
+  c(layers, list(
+    geom_point(data = others, aes(x, y, fill = I(fill)), shape = 21, colour = "white", stroke = 0.2, size = 1.35),
+    geom_point(data = filter(channels, channel %in% marked), aes(x, y, fill = I(fill)), shape = 21, colour = "white", stroke = 0.5, size = 2.4)
+  ))
+}
+
+# A simulated EEG signal (1/f noise and bursts of alpha), standardized, for the drawings
+rec_eeg <- function(seconds, sfreq, seed) {
+  withr::with_seed(seed, {
+    n <- seconds * sfreq
+    f <- c(0, seq_len(n / 2), rev(seq_len(n / 2 - 1))) * sfreq / n
+    noise <- Re(fft(complex(modulus = 1 / pmax(f, 0.5)^0.8, argument = runif(n, 0, 2 * pi)), inverse = TRUE))
+  })
+  t <- seq_len(n) / sfreq
+  x <- noise / sd(noise) + 1.3 * pmax(0, sin(2 * pi * t / 5.3 + 1))^2 * sin(2 * pi * 10 * t)
+  tibble(t = t, x = as.numeric(scale(x)))
+}
+# A chaotic oscillator, for the drawing of the embedding: n samples of the x of a Rössler system (a = b = 0.2,
+# c = 5.7; fourth-order Runge-Kutta, 8 steps per sample), whose mean period (5.86) is that of the frequency (in Hz),
+# standardized, after the samples skipped (the transient)
+rec_oscillator <- function(n, sfreq, frequency = 10, skip = 500) {
+  flow <- \(v) c(-v[2] - v[3], v[1] + 0.2 * v[2], 0.2 + v[3] * (v[1] - 5.7))
+  h <- 5.86 * frequency / sfreq / 8
+  v <- c(1, 1, 0)
+  x <- numeric(n + skip)
+  for (i in seq_along(x)) {
+    for (j in 1:8) {
+      k1 <- flow(v)
+      k2 <- flow(v + h / 2 * k1)
+      k3 <- flow(v + h / 2 * k2)
+      k4 <- flow(v + h * k3)
+      v <- v + h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+    }
+    x[i] <- v[1]
+  }
+  tibble(t = seq_len(n) / sfreq, x = as.numeric(scale(x[-seq_len(skip)])))
 }

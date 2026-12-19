@@ -851,12 +851,15 @@ layout <- create_layout(tidygraph::tbl_graph(nodes, edges, node_key = "name"), l
 
 # Correlations between the scores of the higher-order dimensions, drawn between their nodes (instead of the
 # edges from the root, which carry no information) as quadratic Bézier curves, each bent to the left of its
-# anticlockwise direction (towards the centre)
-higher_nodes <- as_tibble(layout) |>
-  filter(level == "higher") |>
-  mutate(angle = atan2(y, x))
-higher_r <- if (hierarchical) cor(higher_scores)
-links <- if (nrow(higher_nodes) > 1) {
+# anticlockwise direction (towards the centre). Functions of the layout, since the paper's figure, whose
+# communities are in another order, draws them too
+dimension_links <- function(layout) {
+  higher_nodes <- as_tibble(layout) |>
+    filter(level == "higher") |>
+    mutate(angle = atan2(y, x))
+  if (nrow(higher_nodes) < 2) {
+    return(tibble(link = integer(), r = numeric(), t = numeric(), x = numeric(), y = numeric()))
+  }
   combn(nrow(higher_nodes), 2, simplify = FALSE) |>
     imap(\(pair, i) {
       if (diff(higher_nodes$angle[pair]) %% (2 * pi) > pi) pair <- rev(pair) # From a to b anticlockwise
@@ -871,22 +874,28 @@ links <- if (nrow(higher_nodes) > 1) {
       )
     }) |>
     bind_rows()
-} else {
-  tibble(link = integer(), r = numeric(), t = numeric(), x = numeric(), y = numeric())
 }
 
 # Label of each link, strongest first: the point of its middle part farthest from the higher-order nodes and
 # the labels already placed, up to 0.15 (enough room), beyond which the point nearest its middle
-taken <- select(higher_nodes, x, y)
-link_labels <- tibble()
-for (l in unique(links$link[order(-abs(links$r))])) {
-  best <- links |>
-    filter(link == l, between(t, 0.2, 0.8)) |>
-    mutate(room = map2_dbl(x, y, \(x, y) min(sqrt((taken$x - x)^2 + (taken$y - y)^2)))) |>
-    slice_max(pmin(room, 0.15) - 0.1 * abs(t - 0.5), n = 1, with_ties = FALSE)
-  link_labels <- bind_rows(link_labels, best)
-  taken <- bind_rows(taken, select(best, x, y))
+link_label_positions <- function(links, layout) {
+  taken <- as_tibble(layout) |>
+    filter(level == "higher") |>
+    select(x, y)
+  link_labels <- tibble()
+  for (l in unique(links$link[order(-abs(links$r))])) {
+    best <- links |>
+      filter(link == l, between(t, 0.2, 0.8)) |>
+      mutate(room = map2_dbl(x, y, \(x, y) min(sqrt((taken$x - x)^2 + (taken$y - y)^2)))) |>
+      slice_max(pmin(room, 0.15) - 0.1 * abs(t - 0.5), n = 1, with_ties = FALSE)
+    link_labels <- bind_rows(link_labels, best)
+    taken <- bind_rows(taken, select(best, x, y))
+  }
+  link_labels
 }
+higher_r <- if (hierarchical) cor(higher_scores)
+links <- dimension_links(layout)
+link_labels <- link_label_positions(links, layout)
 
 ggraph(layout) +
   geom_path( # Width as the loadings' (0.2 to 3 for 0 to 1)
@@ -1695,25 +1704,97 @@ nice_marker <- function(x) {
 
 ### Structure
 
-The tree of @fig-ega, with the size of the nodes as their centrality (the network loading) rather than their stability, which is their opacity, with the indices ordered by their centrality in each community (whatever its sign) and named in words, and with the proposed labels of the numbered nodes ([Interpretation](#interpretation)) below it.
+The tree of @fig-ega, with the size of the nodes as their centrality (the network loading) rather than their stability, which is their opacity, with the indices ordered by their centrality in each community (whatever its sign) and named in words, and with the proposed labels of the numbered nodes ([Interpretation](#interpretation)) below it. The communities of each family (those that share a higher-order dimension in the other structures of the structure sample too) are placed side by side, first in their dimension, and enclosed in a dashed outline, shaded in the colour of their dimension, in the tree and in the labels. The tree is turned so that it is as large as possible in the figure: the longest labels of its leaves then point towards the corners, where there is room for them.
 
 ```{r}
 #| label: fig-paper-structure
-#| fig-cap: "Hierarchical EGA of the indices in the main condition and reference, as in the paper (`paper/figures/structure`). The indices (leaves) form the lower-order communities (numbered), which form the higher-order dimensions (H1, H2, …; colours of the nodes), labelled below the tree. Branch width and node size: absolute standardized network loading (revised) of each index on its community, and of the score of each community on its higher-order dimension (the centrality of a node in its group), by which the indices are ordered in their community; green branches: positive loadings, red: negative ones. Opacity of the leaves: item stability at the lower order (proportion of bootstrap samples in which the index falls in its empirical community). Links between the higher-order dimensions: correlation (Pearson) between their scores, printed."
+#| fig-cap: "Hierarchical EGA of the indices in the main condition and reference, as in the paper (`paper/figures/structure`). The indices (leaves) form the lower-order communities (numbered), which form the higher-order dimensions (H1, H2, …; colours of the nodes), labelled below the tree. Branch width and node size: absolute standardized network loading (revised) of each index on its community, and of the score of each community on its higher-order dimension (the centrality of a node in its group), by which the indices are ordered in their community; green branches: positive loadings, red: negative ones. Opacity of the leaves: item stability at the lower order (proportion of bootstrap samples in which the index falls in its empirical community). Links between the higher-order dimensions: correlation (Pearson) between their scores, printed. Shaded areas with a dashed outline: the families, i.e., the communities that share a higher-order dimension in the other structures of the structure sample too (see Higher order), which are placed side by side."
 #| fig-width: 10
 #| fig-height: 11.8
 
-# The tree of fig-ega (its nodes, edges, and links between the higher-order dimensions), with the absolute
-# loading of each node on its group (of an index on its community, of a community on its dimension), by which
-# the indices are ordered in their community (the leaves change places, the other nodes and the links do not)
-by_centrality <- arrange(main_tree, match(community, main_communities$community), desc(abs(loading)))$index
+# The families (the communities that share a higher-order dimension in the other structures of the structure sample
+# too: see Higher order), by the labels of their communities. The communities of a family are placed side by side
+# (first in their dimension), and enclosed in a dashed outline, in the colour of their dimension, and shaded with it
+paper_families <- list(
+  c("Pattern diversity", "Unfolding"),
+  c("Posterior ordinal entropy", "Posterior conditional ordinal entropy"),
+  c("Roughness", "Persistence", "Recurrence duration", "Recurrence times", "Slowness")
+)
+family_communities <- map(paper_families, \(labels) interpretation$community[map_int(labels, labelled)])
+shares_dimension <- \(communities, h) { # h: the higher-order dimension of each item in a structure
+  n_distinct(map_chr(communities, \(k) names(which.max(table(h[main_tree$index[main_tree$community == k]]))))) == 1
+}
+sample_structures <- c(list(Main = set_names(main_tree$dimension, main_tree$index)), solutions[names(solutions) != "All participants"])
+stopifnot(!anyNA(unlist(family_communities)), all(map_lgl(family_communities, \(f) all(map_lgl(sample_structures, \(h) shares_dimension(f, h))))))
+paper_communities <- main_communities |>
+  mutate(family = rep(seq_along(family_communities), lengths(family_communities))[match(community, unlist(family_communities))]) |>
+  arrange(match(dimension, unique(main_communities$dimension)), is.na(family), as.numeric(community))
+
+# The tree of fig-ega, with the absolute loading of each node on its group (of an index on its community, of a
+# community on its dimension), by which the indices are ordered in their community, and with the communities in the
+# order above (so that its links between the higher-order dimensions are drawn again)
+by_centrality <- arrange(main_tree, match(community, paper_communities$community), desc(abs(loading)))$index
+node_order <- c("root", paste0("H", unique(paper_communities$dimension)), paste0("C", paper_communities$community), by_centrality)
 paper_nodes <- nodes |>
-  arrange(coalesce(match(name, by_centrality), 0L)) |> # The other nodes first, in their order
+  arrange(match(name, node_order)) |>
   left_join(select(main_tree, name = index, index_loading = loading), by = "name") |>
   left_join(transmute(main_communities, name = paste0("C", community), community_loading = loading), by = "name") |>
   mutate(centrality = abs(coalesce(index_loading, community_loading)), label = if_else(level == "index", nice_name(name), label))
-paper_edges <- arrange(edges, match(to, by_centrality))
-paper_layout <- create_layout(tidygraph::tbl_graph(paper_nodes, paper_edges, node_key = "name"), layout = "dendrogram", circular = TRUE)
+paper_edges <- arrange(edges, match(to, node_order))
+paper_graph <- tidygraph::tbl_graph(paper_nodes, paper_edges, node_key = "name")
+
+# The tree is turned so that it is as large as possible in the figure: the labels of its leaves, of different
+# lengths, then point where there is room for them (the longest towards the corners), rather than add margins.
+# For each turn, the radius of the tree (in inches) at which the tree and its labels fill the width of the figure
+# without being taller than wide
+figure_width <- 10
+label_size <- 3.2 # Of the leaves (mm)
+label_reach <- 1.09 # Where they start, for a radius of 1
+label_width <- \(labels) { # In inches (with a small allowance: the font of the figure is not that of this device)
+  pdf(NULL)
+  on.exit(dev.off())
+  1.03 * strwidth(labels, units = "inches", cex = label_size * .pt / par("ps"))
+}
+unturned <- as_tibble(create_layout(paper_graph, layout = "dendrogram", circular = TRUE, offset = pi / 2)) |>
+  filter(level == "index") |>
+  mutate(angle = atan2(y, x), width = label_width(label))
+tree_extent <- function(turn, radius, pad = 0.08) { # Of the ends of the labels (inches), for a turn and a radius
+  reach <- label_reach * radius + unturned$width
+  list(x = range(reach * cos(unturned$angle + turn)) + c(-pad, pad), y = range(reach * sin(unturned$angle + turn)) + c(-pad, pad))
+}
+fitting_radius <- \(turn, axis) uniroot(\(r) diff(tree_extent(turn, r)[[axis]]) - figure_width, c(0.3, 6))$root
+# Of the turns with the largest radius (a half turn gives the same), the one with this label pointing down (the
+# user's choice, 2026-12-18)
+label_down <- "MFDFA fluctuation (frontal)"
+tree_turn <- tibble(turn = seq(0, 2 * pi, length.out = 361)[-1]) |>
+  mutate(radius_x = map_dbl(turn, \(t) fitting_radius(t, "x")), radius_y = map_dbl(turn, \(t) fitting_radius(t, "y"))) |>
+  filter(radius_x <= radius_y) |> # As wide as the figure
+  mutate(down = sin(unturned$angle[match(label_down, unturned$label)] + turn) < 0) |>
+  filter(radius_x >= 0.999 * max(radius_x)) |>
+  arrange(desc(coalesce(down, FALSE)), desc(radius_x)) |>
+  slice(1)
+tree_box <- tree_extent(tree_turn$turn, tree_turn$radius_x)
+paper_layout <- create_layout(paper_graph, layout = "dendrogram", circular = TRUE, offset = pi / 2 + tree_turn$turn)
+stopifnot(isTRUE(all.equal( # The offset of the layout turns the leaves by that angle
+  with(filter(as_tibble(paper_layout), level == "index"), atan2(y, x)), ((unturned$angle + tree_turn$turn + pi) %% (2 * pi)) - pi,
+  tolerance = 1e-6
+)))
+paper_links <- dimension_links(paper_layout)
+# The correlation of each link is written alongside it, at its middle, parallel to it (kept upright) and beside it on
+# the side away from its bend (the links bend towards the centre, so the label stands outside the triangle they
+# make), at a distance of half its width plus a gap. A data unit is tree_turn$radius_x inches (see above)
+mm_to_data <- \(mm) mm / 25.4 / tree_turn$radius_x
+paper_link_labels <- paper_links |>
+  arrange(link, t) |>
+  mutate(dx = lead(x) - lag(x), dy = lead(y) - lag(y), .by = link) |> # Tangent at each point
+  filter(t == 0.5) |>
+  mutate(
+    length = sqrt(dx^2 + dy^2),
+    offset = mm_to_data(0.75 * (0.2 + 2.8 * abs(r)) / 2 + 2.3), # Half the width of the link (1 = 0.75 mm), and a gap
+    x = x + offset * dy / length, y = y - offset * dx / length, # To the right of the direction a -> b: away from the bend
+    angle = atan2(dy, dx) * 180 / pi,
+    angle = if_else(angle > 90, angle - 180, if_else(angle < -90, angle + 180, angle))
+  )
 # The colours of the higher-order dimensions in the paper (the user's, 2026-12-13), by their labels, so that they
 # follow a renumbering; the other figures of this report keep dimension_colors
 paper_colors <- c(`Fast-activity diversity` = "#2196F3", Arrhythmicity = "#9C27B0", Smoothness = "#FF9800")
@@ -1722,14 +1803,42 @@ stopifnot(!anyNA(paper_colors))
 # Sizes of the nodes of a level, for loadings of 0 to 1
 node_size <- \(level, range) scales::rescale(paper_layout$centrality[paper_layout$level == level], to = range, from = c(0, 1))
 
+# Outline of each family: the sector of the leaves of its communities, from inside their numbered nodes to outside
+# their leaves. The leaves are evenly spaced on a circle, in the order of by_centrality
+leaves <- as_tibble(paper_layout) |>
+  filter(level == "index") |>
+  arrange(match(name, by_centrality)) |>
+  mutate(angle = atan2(y, x), radius = sqrt(x^2 + y^2))
+leaf_step <- ((leaves$angle[2] - leaves$angle[1] + pi) %% (2 * pi)) - pi # Signed angle between two leaves
+leaf_angle <- leaves$angle[1] + leaf_step * (seq_len(nrow(leaves)) - 1)
+stopifnot(max(abs(((leaf_angle - leaves$angle + pi) %% (2 * pi)) - pi)) < 1e-6) # Evenly spaced, in this order
+lower_radius <- with(as_tibble(paper_layout), mean(sqrt(x^2 + y^2)[level == "lower"]))
+family_outlines <- imap(family_communities, \(communities, i) {
+  k <- range(which(main_tree$community[match(leaves$name, main_tree$index)] %in% communities))
+  stopifnot(diff(k) + 1 == sum(main_tree$community %in% communities)) # Side by side
+  theta <- seq(leaf_angle[k[1]] - 0.42 * leaf_step, leaf_angle[k[2]] + 0.42 * leaf_step, length.out = 80)
+  inner <- lower_radius - 0.105
+  outer <- mean(leaves$radius) + 0.06
+  dimension <- main_communities$dimension[match(communities[1], main_communities$community)]
+  tibble(family = i, dimension = dimension, x = c(outer * cos(theta), inner * cos(rev(theta))), y = c(outer * sin(theta), inner * sin(rev(theta))))
+}) |>
+  bind_rows()
+# One layer per family, in the colour of its dimension (not mapped to it: the colour scale is that of the links):
+# a dashed outline, and a shading of a tenth of the colour
+outline_layers <- \(outlines, radius) map(split(outlines, outlines$family), \(d) ggforce::geom_shape(
+  aes(x, y), data = d, radius = radius, inherit.aes = FALSE,
+  fill = paper_colors[[d$dimension[1]]], alpha = 0.1, colour = paper_colors[[d$dimension[1]]], linetype = "22", linewidth = 0.4
+))
+
 paper_tree <- ggraph(paper_layout) +
+  outline_layers(family_outlines, unit(3, "mm")) +
   geom_path(
     aes(x, y, group = link, linewidth = 0.2 + 2.8 * abs(r), colour = if_else(r < 0, "Negative", "Positive")),
-    data = links, lineend = "round", inherit.aes = FALSE
+    data = paper_links, lineend = "round", inherit.aes = FALSE
   ) +
-  geom_label(
-    aes(x, y, label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r))), data = link_labels,
-    size = 2.8, colour = "grey25", fill = "white", border.colour = NA, label.padding = unit(0.1, "lines"), inherit.aes = FALSE
+  geom_text(
+    aes(x, y, label = sub("^(-?)0\\.", "\\1.", sprintf("%.2f", r)), angle = angle), data = paper_link_labels,
+    size = label_size, colour = "grey25", inherit.aes = FALSE
   ) +
   scale_linewidth_identity() +
   scale_colour_manual(values = sign_colors) +
@@ -1745,24 +1854,33 @@ paper_tree <- ggraph(paper_layout) +
   geom_node_point(aes(filter = level == "higher", fill = dimension), shape = 21, colour = "white", size = 12) +
   geom_node_text(aes(filter = level %in% c("lower", "higher"), label = label), colour = "white", fontface = "bold", size = 3.5) +
   geom_node_text(aes(
-    filter = level == "index", label = label, x = 1.075 * x, y = 1.075 * y,
+    filter = level == "index", label = label, x = label_reach * x, y = label_reach * y,
     angle = atan2(y, x) * 180 / pi + if_else(x < 0, 180, 0), hjust = if_else(x < 0, 1, 0)
-  ), size = 3.2) +
+  ), size = label_size) +
   scale_edge_colour_manual(values = sign_colors) +
   scale_edge_width_continuous(range = c(0.2, 3), limits = c(0, 1)) +
   scale_fill_manual(values = paper_colors) +
   scale_alpha_continuous(range = c(0.1, 1), limits = c(0, 1)) +
-  coord_fixed(xlim = c(-1.5, 1.5), ylim = c(-1.4, 1.45), clip = "off") + # Room for the labels
+  coord_fixed(xlim = tree_box$x / tree_turn$radius_x, ylim = tree_box$y / tree_turn$radius_x, expand = FALSE, clip = "off") + # The tree and its labels
   theme_void() +
   theme(legend.position = "none")
 
-# Labels of the numbered nodes: one column per higher-order dimension, its communities below it
+# Labels of the numbered nodes: one column per higher-order dimension, its communities below it in the order of the
+# tree, those of a family in the same dashed outline (its width from the number of characters of the longest label)
 node_labels <- bind_rows(
   transmute(higher_table, dimension, row = 0, key = paste0("H", dimension), label = Label),
-  transmute(mutate(interpretation, row = row_number(), .by = dimension), dimension, row, key = community, label = Label)
+  interpretation |>
+    arrange(match(community, paper_communities$community)) |>
+    mutate(row = row_number(), .by = dimension) |>
+    transmute(dimension, row, key = community, label = Label, family = paper_communities$family[match(community, paper_communities$community)])
 ) |>
   mutate(column = match(dimension, unique(main_communities$dimension)))
+legend_outlines <- node_labels |>
+  filter(!is.na(family)) |>
+  summarise(dimension = first(dimension), left = first(column) - 0.065, right = first(column) + 0.125 + 0.0205 * max(nchar(label)), top = min(row) - 0.46, bottom = max(row) + 0.46, .by = family) |>
+  reframe(x = c(left, right, right, left), y = c(top, top, bottom, bottom), .by = c(family, dimension))
 paper_legend <- ggplot(node_labels, aes(column, row)) +
+  outline_layers(legend_outlines, unit(2, "mm")) +
   geom_point(aes(fill = dimension, size = row == 0), shape = 21, colour = "white") +
   geom_text(aes(label = key), colour = "white", fontface = "bold", size = 3.5) +
   geom_text(aes(x = column + 0.06, label = label, fontface = if_else(row == 0, "bold", "plain")), hjust = 0, size = 3.6) +
@@ -1773,8 +1891,10 @@ paper_legend <- ggplot(node_labels, aes(column, row)) +
   theme_void() +
   theme(legend.position = "none")
 
-paper_structure <- patchwork::wrap_plots(paper_tree, paper_legend, ncol = 1, heights = c(9.5, 0.27 * (max(node_labels$row) + 1.2)))
-save_figure(paper_structure, "structure", width = 10, height = 11.8)
+# The height of the figure: that of the tree with its labels, and that of the labels of the numbered nodes (inches)
+figure_heights <- c(diff(tree_box$y), 0.27 * (max(node_labels$row) + 1.2))
+paper_structure <- patchwork::wrap_plots(paper_tree, paper_legend, ncol = 1, heights = figure_heights)
+save_figure(paper_structure, "structure", width = figure_width, height = sum(figure_heights))
 paper_structure
 ```
 
