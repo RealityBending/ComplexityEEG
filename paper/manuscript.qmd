@@ -27,7 +27,7 @@ author-note:
     financial-support: null
     authorship-agreements: null
 abstract: |
-  Complexity indices, such as entropy measures and fractal dimensions, are increasingly used as EEG features to characterise brain activity and consciousness states. However, many indices exist, and many depends on settings of which the impact is rarely examined. We examined these choices for 80 indices on the resting-state EEG of 608 adults. Study 1 suggests that the parameters of the time-delay embedding can be fixed for all participants, but that the dimension and the tolerance depend on the window length, and that the different indices need windows of different lengths. We propose three tiers of indices (computed in windows of 2, 8 and 16 s), each with its own parameters. Study 2 shows that the EEG reference changes what an index measures: with the linked mastoids, the frontal and posterior values of the indices agree, whereas regional clusters (frontal vs. posterior) emerge with a reference-free approach (CSD). Study 3 finds that the complexity indices cluster into communities of indices, and derives a minimal set of 17 indices, which explains 97% of the variance of the complexity space. Study 4 tests these findings on an independent dataset of 156 adults. Based on these findings, we draw practical recommendations for computing, choosing and reporting complexity indices for EEG signals.
+  Complexity indices, such as entropy measures and fractal dimensions, are increasingly used as EEG features to characterise brain activity and consciousness states. However, many indices exist, and many depend on settings of which the impact is rarely examined. We examined these choices for 80 indices on the resting-state EEG of 608 adults. Study 1 suggests that the parameters of the time-delay embedding can be fixed for all participants, but that the dimension and the tolerance depend on the window length, and that the different indices need windows of different lengths. We propose three tiers of indices (computed in windows of 2, 8 and 16 s), each with its own parameters. Study 2 shows that the EEG reference changes what an index measures: with the linked mastoids, the frontal and posterior values of the indices agree, whereas regional clusters (frontal vs. posterior) emerge with a reference-free approach (CSD). Study 3 finds that the complexity indices cluster into communities of indices, and derives a smaller set of 17 indices, which explains 97% of the variance of the complexity space. Study 4 tests these findings on an independent dataset of 156 adults. Based on these findings, we draw practical recommendations for computing, choosing and reporting complexity indices for EEG signals.
 keywords:
   - EEG
   - complexity
@@ -46,6 +46,14 @@ titlepage:
   # version: 1
   status: Not peer reviewed
   license: CC BY 4.0
+  # Center for Open Science badges. Open data: both datasets are CC0 on OpenNeuro
+  # (ds005385, linked; ds005486, PREDICT, named in the text). No preregistered badge:
+  # analysis/rules.md was written before the data but is not in a registry, and some
+  # rules were changed or added after the results (as the paper says).
+  badges:
+    open-data: https://openneuro.org/datasets/ds005385
+    open-materials: https://github.com/RealityBending/ComplexityEEG
+    open-code: https://github.com/RealityBending/ComplexityEEG
 floatsintext: true
 numbered-lines: true
 bibliography: bibliography.bib
