@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI agents working on this repository. The human-facing overview (aim, roadmap, usage) is in [README.md](README.md).
+Guidance for AI agents working on this repository. The human-facing overview (aim, design, main findings, how to reproduce; rewritten on 2026-12-20 for the first complete draft of the paper) is in [README.md](README.md): update its findings when the paper's change.
 
 > **Cluster-level instructions live in the lab HPC hub**:
 > <https://github.com/RealityBending/Lab/tree/main/hpc> (start at `hpc/README.md`).
